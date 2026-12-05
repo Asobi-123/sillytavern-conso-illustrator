@@ -11,7 +11,7 @@ import {
 } from './vibe_transfer';
 import {clearCsrfTokenCache} from '../utils/api';
 import type {VibeLibraryItem, VibeTransferReferenceImage} from '../types';
-import {VIBE_TRANSFER} from '../constants';
+import {VIBE_TRANSFER, EXTENSION_NAME} from '../constants';
 
 vi.mock('../logger', () => ({
   createLogger: () => ({
@@ -28,6 +28,17 @@ function createContext(): SillyTavernContext {
     name1: 'User',
     name2: 'Alice',
     extensionSettings: {
+      [EXTENSION_NAME]: {
+        novelAiConnections: [
+          {
+            id: 'nai_official',
+            name: 'NAI',
+            url: 'https://image.novelai.net',
+            key: 'test-key',
+          },
+        ],
+        novelAiConnectionId: 'nai_official',
+      },
       sd: {
         prompt_prefix: 'best quality, {prompt}',
         negative_prompt: 'bad hands',
@@ -283,6 +294,7 @@ describe('vibe_transfer service', () => {
           createLibraryItem({
             id: 'bundle1',
             name: 'Bundle Vibe',
+            previewImage: 'data:image/png;base64,VEhVTUJOQUlM',
             encodings: {
               'v4-5full': {
                 unknown: {
@@ -540,6 +552,7 @@ describe('vibe_transfer service', () => {
 
     expect(merged[0].encodings['v4-5full'].information_0_800).toEqual({
       encoding: 'NEW-ENCODED',
+      sourceFingerprint: 'abc',
       params: {information_extracted: 0.8},
       createdAt: 3,
     });
@@ -734,55 +747,43 @@ describe('vibe_transfer service', () => {
     ).toBeNull();
   });
 
-  it('calls advanced route and uploads returned base64 image', async () => {
+  it('directly generates an encoded Vibe without re-encoding or companion requests', async () => {
     const context = createContext();
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1]);
     const config = buildVibeTransferConfigFromSettings(
       createSettings({
         vibeTransferEnabled: true,
-        vibeTransferReferenceImages: [
-          createReferenceImage({
-            id: 'ref1',
-            name: 'ref.png',
-            dataUrl: 'data:image/png;base64,QUJDRA==',
-            addedAt: 1,
+        vibeTransferLibraryItems: [
+          createLibraryItem({
+            id: 'v1',
+            name: 'cached',
+            encodings: {'v4-5full': {unknown: {encoding: 'paid-encoding'}}},
           }),
         ],
-        vibeTransferReferenceStrength: 0.6,
-        vibeTransferInformationExtracted: 1,
       })
     );
-
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({token: 'csrf'}),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({format: 'png', data: 'IMAGEBASE64'}),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({path: '/user/images/Alice/test.png'}),
-      });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/ai/generate-image')) {
+        expect(
+          JSON.parse(init!.body as string).parameters.reference_image_multiple
+        ).toEqual(['paid-encoding']);
+        return new Response(png);
+      }
+      if (url === '/csrf-token')
+        return new Response(JSON.stringify({token: 'csrf'}));
+      if (url === '/api/images/upload')
+        return new Response(
+          JSON.stringify({path: '/user/images/Alice/test.png'})
+        );
+      throw new Error(`Unexpected URL: ${url}`);
+    });
     vi.stubGlobal('fetch', fetchMock);
-
-    const path = await generateNovelAiVibeTransferImage(
-      '1girl',
-      context,
-      config
-    );
-
-    expect(path).toBe('/user/images/Alice/test.png');
+    expect(
+      await generateNovelAiVibeTransferImage('1girl', context, config)
+    ).toBe('/user/images/Alice/test.png');
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(fetchMock.mock.calls[1][0]).toBe(
-      '/api/plugins/auto-illustrator-nai-advanced/generate-image'
-    );
-    expect(fetchMock.mock.calls[2][0]).toBe('/api/images/upload');
   });
-
-  it('rejects V5 Vibe Transfer before any network request', async () => {
+  it('rejects V5 Vibe before any network request', async () => {
     const context = createContext();
     context.extensionSettings.sd.model = 'nai-diffusion-5-full';
     const config = buildVibeTransferConfigFromSettings(
@@ -790,75 +791,101 @@ describe('vibe_transfer service', () => {
         vibeTransferEnabled: true,
         vibeTransferReferenceImages: [
           createReferenceImage({
-            id: 'ref1',
-            name: 'ref.png',
+            id: 'ref',
+            name: 'test',
             dataUrl: 'data:image/png;base64,QUJDRA==',
             addedAt: 1,
           }),
         ],
-        vibeTransferReferenceStrength: 0.6,
-        vibeTransferInformationExtracted: 1,
       })
     );
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-
     await expect(
       generateNovelAiVibeTransferImage('1girl', context, config)
     ).rejects.toMatchObject({code: 'image-vibe-model-unsupported'});
     expect(fetchMock).not.toHaveBeenCalled();
   });
-
-  it('accepts migrated source-hash-only Vibe references during generation', async () => {
+  it('reads migrated hash-only sources using core files, then encodes and generates', async () => {
     const context = createContext();
-    const sourceHash =
-      'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd';
+    const hash = 'd'.repeat(64);
+    const path = `/user/files/auto-illustrator-vibe-source/${hash}.png`;
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1]);
     const config = buildVibeTransferConfigFromSettings(
       createSettings({
         vibeTransferEnabled: true,
         vibeTransferLibraryItems: [
           createLibraryItem({
-            id: 'image1',
-            name: 'Migrated Image Vibe',
-            source: {
-              hash: sourceHash,
-              fingerprint: 'source-fp',
-              mimeType: 'image/jpeg',
-            },
+            id: 'v1',
+            name: 'old source',
+            source: {hash, fingerprint: 'source-fp'},
+            previewImage: 'data:image/png;base64,VEhVTUJOQUlM',
           }),
         ],
-        vibeTransferReferenceStrength: 0.6,
-        vibeTransferInformationExtracted: 1,
       })
     );
-
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({token: 'csrf'}),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({format: 'png', data: 'IMAGEBASE64'}),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({path: '/user/images/Alice/test.png'}),
-      });
+    const updated = vi.fn();
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/csrf-token')
+        return new Response(JSON.stringify({token: 'csrf'}));
+      if (url === '/api/files/verify')
+        return new Response(JSON.stringify({[path]: true}));
+      if (url === path)
+        return new Response(png, {headers: {'Content-Type': 'image/png'}});
+      if (url.endsWith('/ai/encode-vibe')) {
+        expect(JSON.parse(init!.body as string).image).toBe(
+          btoa(String.fromCharCode(...png))
+        );
+        return new Response(new Uint8Array([1, 2, 3, 4]));
+      }
+      if (url.endsWith('/ai/generate-image')) {
+        expect(
+          JSON.parse(init!.body as string).parameters.reference_image_multiple
+        ).toEqual(['AQIDBA==']);
+        return new Response(png);
+      }
+      if (url === '/api/images/upload')
+        return new Response(
+          JSON.stringify({path: '/user/images/Alice/test.png'})
+        );
+      throw new Error(`Unexpected URL: ${url}`);
+    });
     vi.stubGlobal('fetch', fetchMock);
-
-    const path = await generateNovelAiVibeTransferImage(
-      '1girl',
-      context,
-      config
+    await generateNovelAiVibeTransferImage('1girl', context, config, updated);
+    expect(updated.mock.calls[0][0][0].encodedVibes[0]).toMatchObject({
+      encoded: 'AQIDBA==',
+      sourceFingerprint: 'source-fp',
+    });
+    expect(
+      fetchMock.mock.calls.every(([url]) => !url.includes('/api/plugins/'))
+    ).toBe(true);
+  });
+  it('persists a paid encoding even when generation fails afterwards', async () => {
+    const context = createContext();
+    const config = buildVibeTransferConfigFromSettings(
+      createSettings({
+        vibeTransferEnabled: true,
+        vibeTransferReferenceImages: [
+          createReferenceImage({
+            id: 'ref',
+            name: 'test',
+            dataUrl: 'data:image/png;base64,QUJDRA==',
+            addedAt: 1,
+          }),
+        ],
+      })
     );
-
-    const requestBody = JSON.parse(fetchMock.mock.calls[1][1].body as string);
-    expect(path).toBe('/user/images/Alice/test.png');
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(requestBody.reference_image_multiple).toEqual(['']);
-    expect(requestBody.reference_source_hash_multiple).toEqual([sourceHash]);
-    expect(requestBody.reference_encoded_vibe_multiple).toEqual([null]);
+    const updated = vi.fn();
+    const fetchMock = vi.fn(async (url: string) =>
+      url.endsWith('/encode-vibe')
+        ? new Response(new Uint8Array([1, 2, 3]))
+        : new Response('', {status: 500})
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(
+      generateNovelAiVibeTransferImage('1girl', context, config, updated)
+    ).rejects.toThrow();
+    expect(updated).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

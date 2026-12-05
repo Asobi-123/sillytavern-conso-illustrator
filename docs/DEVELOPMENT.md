@@ -59,9 +59,9 @@ Run `npm test` after the version change. `src/release_metadata.test.ts` fails wh
 
 - `src/services/novelai_models.ts` is the frontend registry for NovelAI model IDs, capabilities, inpainting mappings, and recommended parameters that SillyTavern does not expose yet.
 - Compatibility options are inserted only for the NovelAI source. A native SillyTavern option with the same model ID always wins, so the layer retires itself without relabeling or duplicating native entries.
-- Ordinary image generation must continue through SillyTavern's `/sd` slash command. The compatibility layer exists to satisfy the native model selector and must not fork upload, gallery, queue, style, or storage behavior.
+- Ordinary image generation follows SillyTavern's `/sd` slash command unless the user explicitly selects direct NAI generation. The compatibility layer exists to satisfy the native model selector and must not fork upload, gallery, queue, style, or storage behavior.
 - Before generation, `normalizeNovelAiGenerationSettings` keeps NovelAI upscale values within the accepted set: Off (`1`), `2`, or `4`. It synchronizes the native SD input and persisted setting, but does not rewrite dimensions, steps, CFG, sampler, scheduler, or the selected model.
-- V5 does not support Vibe Transfer at launch. Reject it before encoding or generation requests. V5 Full inpainting maps to its native V5 inpainting model; V5 Curated maps to V4.5 Curated inpainting until NovelAI provides a V5 Curated endpoint.
+- V5 does not support Vibe Transfer at launch. Reject it before encoding or generation requests. V5 Full inpainting maps to its native V5 inpainting model; V5 Curated uses its corresponding V5 inpainting model.
 
 ### NovelAI Quality Tags and UC Presets
 
@@ -72,12 +72,14 @@ Run `npm test` after the version change. `src/release_metadata.test.ts` fails wh
 - Preset composition belongs in the existing NovelAI `/sd` path. Quality text appends to positive prompts and UC text appends to negative prompts; `None` appends nothing. The feature does not require the companion server plugin.
 - When changing preset data or behavior, update related unit tests, README/quickstart guidance, PRD requirements, and `CHANGELOG.md` together.
 
-### Companion Backend Version Contract
+### Native NovelAI Connection Contract
 
-- `src/constants.ts` and `server-plugin/auto-illustrator-nai-advanced/index.mjs` must carry the same backend fingerprint whenever the companion plugin protocol or NovelAI request behavior changes.
-- The information panel compares the backend `/status` response with `SERVER_PLUGIN.VERSION`. A mismatch must remain visible and actionable, including installed and required fingerprints and the need to restart SillyTavern after replacing the plugin folder.
-- A backend mismatch affects Vibe Transfer, inpainting, and other companion routes. It must not imply that ordinary NovelAI `/sd` generation requires the companion backend.
-- Backend changes require syntax checks and the server-plugin Vitest suite in addition to the frontend release gates.
+- `novelai_connections.ts` owns connection normalization and immutable per-task credentials.
+- `novelai_request.ts` owns native payloads; `novelai_client.ts` owns bounded external requests, ZIP decoding and upscaling.
+- `/sd` is the default ordinary-generation path. Direct NAI generation is explicit; Vibe and inpainting are browser-native.
+- Never read/export SillyTavern secrets or send internal CSRF/Cookie credentials to a provider. Require a direct Key once.
+- The old companion plugin is retired. Core user-file routes retain old source images without plugin endpoints.
+- Cancelled or ambiguously billed requests must not be automatically repeated. Persist paid encodings before generation.
 
 ### Project Structure
 
@@ -114,8 +116,8 @@ sillytavern-conso-illustrator/
 │   │   ├── independent_llm.ts
 │   │   ├── inpainting.ts
 │   │   ├── vibe_transfer.ts
-│   │   ├── vibe_source_client.ts   # Frontend client for backend Vibe source-image storage
-│   │   ├── vibe_source_migration.ts # Moves legacy inline Vibe sources to backend hashes
+│   │   ├── vibe_source_client.ts   # SillyTavern core user-file storage
+│   │   ├── vibe_source_migration.ts # Preserves legacy sources with backup and native file paths
 │   │   ├── vibe_cache_events.ts    # UI refresh event after encoded Vibe cache writes
 │   │   └── ...
 │   ├── data/
@@ -132,8 +134,6 @@ sillytavern-conso-illustrator/
 ├── scripts/
 │   ├── update-tag-catalog.mjs      # Development-time catalog fetch/filter/classify
 │   └── generate-zh-tag-bridge.mjs  # Development-time bridge/report generator
-├── server-plugin/
-│   └── auto-illustrator-nai-advanced/ # Companion backend for NovelAI Vibe/Inpaint
 ├── globals.d.ts                    # TypeScript type definitions (SillyTavern context)
 ├── manifest.json                   # Extension metadata
 ├── package.json                    # Dependencies and scripts
@@ -168,11 +168,11 @@ sillytavern-conso-illustrator/
 
 ### Vibe Source Storage
 
-- Source-image Vibes use the companion backend plugin for content-addressed source-image storage.
-- Frontend settings keep the source hash plus encoded Vibe cache data. They should not keep inline source-image base64 after backend storage succeeds.
-- Legacy inline sources are migrated through `src/services/vibe_source_migration.ts`; failed migration must preserve inline data so generation can still work.
-- Backend files live under the SillyTavern user's files directory in `auto-illustrator-vibe-source/` and are keyed by source-image content hash.
-- Generation payloads may carry `reference_source_hash_multiple`; the backend reads the source bytes before calling NovelAI encode-vibe.
+- Store compressed source bytes with core `/api/files/upload`; verify stored bytes before dropping inline fields.
+- New files use `auto-illustrator-vibe-<sha256>.<ext>` under user files. Persist hash, returned path, MIME type and the original encoding fingerprint.
+- Read old `auto-illustrator-vibe-source/<hash>.<ext>` files through `/user/files/*`, even when no companion plugin exists.
+- Save a Vibe-only migration snapshot. Failed migration preserves originals; retries are idempotent and merge with current edits.
+- Keep source files and encoded caches across updates. Do not auto-prune or depend on browser IndexedDB.
 
 ### Coding Standards
 
@@ -224,7 +224,6 @@ npm run test:coverage
 - `npm test`
 - `npm run lint`
 - `npm run compile`
-- `node --check server-plugin/auto-illustrator-nai-advanced/index.mjs`
 - `npm run build`
 - `git diff --check`
 

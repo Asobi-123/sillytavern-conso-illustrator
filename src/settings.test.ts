@@ -199,6 +199,13 @@ describe('settings', () => {
 
       expect(loaded.enabled).toBe(false);
       expect(loaded.metaPrompt).toBeTruthy(); // Should use default
+      // Runtime services and UI must share the normalized settings object.
+      expect(mockContext.extensionSettings[EXTENSION_NAME]).toBe(loaded);
+      expect(loaded.novelAiDirectGeneration).toBe(false);
+      expect(loaded.novelAiConnections?.[0]).toMatchObject({
+        id: 'nai_official',
+        key: '',
+      });
     });
 
     it('should migrate legacy character tags into unassigned storage without activation', () => {

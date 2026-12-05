@@ -340,6 +340,7 @@ export interface VibeTransferEncodedCache {
     createdAt: number;
 }
 export interface VibeBundleEncodingVariant {
+    sourceFingerprint?: string;
     /** Encoded vibe string returned by NovelAI or imported from a bundle */
     encoding: string;
     /** Parameters associated with the imported or generated encoding */
@@ -351,14 +352,16 @@ export interface VibeBundleEncodingVariant {
 }
 export type VibeBundleEncodings = Record<string, Record<string, VibeBundleEncodingVariant>>;
 export interface VibeLibrarySource {
+    /** User-file path returned by SillyTavern core, retained across updates. */
+    path?: string;
     /**
      * Browser data URL kept locally for preview and optional re-encoding.
-     * Omitted once the bytes are stored on the backend (see `hash`); the UI and
+     * Omitted once the bytes are stored in user files (see `hash`); the UI and
      * re-encode path then load the image from the server by content hash.
      */
     dataUrl?: string;
     /**
-     * SHA-256 content hash of the raw source bytes, stored on the backend via the
+     * SHA-256 content hash of the raw source bytes, stored in user files via the
      * vibe-source route. When set, the inline `dataUrl` can be dropped to keep
      * settings.json small.
      */
@@ -433,16 +436,17 @@ export interface VibeTransferReferenceImage {
     name: string;
     /**
      * Browser data URL, e.g. data:image/png;base64,... May be empty once the
-     * source bytes have been moved to the backend store; `sourceHash` then points
+     * source bytes have been moved to core user-file storage; `sourceHash` then points
      * at the on-disk copy used for thumbnails and re-encoding.
      */
     dataUrl: string;
     /**
-     * Content hash (SHA-256) of the source image bytes stored on the backend.
+     * Content hash (SHA-256) of the source image bytes stored in user files.
      * Present after migration off inline base64.
      */
     sourceHash?: string;
-    /** Source MIME type, retained when the bytes move to the backend store. */
+    sourcePath?: string;
+    /** Source MIME type, retained when the bytes move to core user-file storage. */
     sourceMimeType?: string;
     /** User-defined tags for search and grouping */
     tags: string[];

@@ -30,6 +30,7 @@ import {
 } from './services/sd_style_randomizer';
 import {
   generateNovelAiVibeTransferImage,
+  generateNovelAiDirectImage,
   pickRandomVibeCombinationConfig,
   shouldUseVibeTransfer,
   type VibeCombinationRandomConfig,
@@ -39,6 +40,7 @@ import {applyCommonTags} from './services/prompt_tags';
 import {normalizeNovelAiGenerationSettings} from './services/novelai_models';
 import {composeNovelAiPrompts} from './services/novelai_presets';
 import {EXTENSION_NAME} from './constants';
+import {shouldUseNovelAiDirect} from './services/novelai_connections';
 
 export {
   applyCommonTags,
@@ -383,14 +385,23 @@ export async function generateImageWithMetadata(
               randomization.sdStyleName = styleName;
             }
           )
-        : await generateImageViaSdCommand(
-            presetPrompt,
-            context,
-            effectiveSdStyleConfig,
-            styleName => {
-              randomization.sdStyleName = styleName;
-            }
-          );
+        : shouldUseNovelAiDirect(context)
+          ? await withRandomSdStyle(
+              context,
+              effectiveSdStyleConfig,
+              () => generateNovelAiDirectImage(presetPrompt, context, signal),
+              styleName => {
+                randomization.sdStyleName = styleName;
+              }
+            )
+          : await generateImageViaSdCommand(
+              presetPrompt,
+              context,
+              effectiveSdStyleConfig,
+              styleName => {
+                randomization.sdStyleName = styleName;
+              }
+            );
 
       if (!imageUrl) {
         throw new AutoIllustratorError(

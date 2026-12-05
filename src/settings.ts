@@ -46,6 +46,11 @@ import {
   TUTORIAL_URL,
 } from './constants';
 import {t} from './i18n';
+import {NOVELAI_CONNECTION_ROOT} from './novelai_connection_ui';
+import {
+  normalizeNovelAiConnections,
+  NOVELAI_OFFICIAL_ID,
+} from './services/novelai_connections';
 import {createLogger} from './logger';
 import {
   legacyReferenceToVibeLibraryItem,
@@ -330,6 +335,9 @@ function normalizeVibeReferenceImages(
         ...(typeof candidate.sourceHash === 'string'
           ? {sourceHash: candidate.sourceHash}
           : {}),
+        ...(typeof candidate.sourcePath === 'string'
+          ? {sourcePath: candidate.sourcePath}
+          : {}),
         ...(typeof candidate.sourceMimeType === 'string'
           ? {sourceMimeType: candidate.sourceMimeType}
           : {}),
@@ -374,6 +382,9 @@ function normalizeVibeLibraryItems(
       const source =
         candidate.source && typeof candidate.source === 'object'
           ? {
+              ...(typeof candidate.source.path === 'string'
+                ? {path: candidate.source.path}
+                : {}),
               ...(typeof candidate.source.dataUrl === 'string'
                 ? {dataUrl: candidate.source.dataUrl}
                 : {}),
@@ -589,6 +600,9 @@ function normalizeGenerationStylePresets(
 export function getDefaultSettings(): AutoIllustratorSettings {
   return {
     ...DEFAULT_SETTINGS,
+    novelAiConnections: normalizeNovelAiConnections(undefined),
+    novelAiConnectionId: NOVELAI_OFFICIAL_ID,
+    novelAiDirectGeneration: false,
     promptDetectionPatterns: [...DEFAULT_SETTINGS.promptDetectionPatterns],
     contentFilterTags: [...DEFAULT_SETTINGS.contentFilterTags],
     promptLibraryEntries: [...DEFAULT_SETTINGS.promptLibraryEntries],
@@ -649,6 +663,15 @@ export function loadSettings(
     ...defaults,
     ...saved,
   };
+
+  merged.novelAiConnections = normalizeNovelAiConnections(
+    saved.novelAiConnections
+  );
+  merged.novelAiConnectionId =
+    typeof saved.novelAiConnectionId === 'string'
+      ? saved.novelAiConnectionId
+      : NOVELAI_OFFICIAL_ID;
+  merged.novelAiDirectGeneration = saved.novelAiDirectGeneration === true;
 
   merged.characterFixedTagScopes = normalizeCharacterFixedTagScopes(
     merged.characterFixedTagScopes,
@@ -1013,6 +1036,7 @@ export function loadSettings(
     merged.vibeCombinationPoolWhitelist.filter((id: string) =>
       validVibeCombinationIds.has(id)
     );
+  context.extensionSettings[EXTENSION_NAME] = merged;
   return merged;
 }
 
@@ -1561,6 +1585,7 @@ export function createSettingsUI(): string {
 
   const novelAiPresetContent = `
     <div class="auto-illustrator-novelai-presets">
+      <div id="${NOVELAI_CONNECTION_ROOT}" class="auto-illustrator-nai-connections"></div>
       <small class="auto-illustrator-novelai-global-desc">${t('settings.novelAiGlobalDesc')}</small>
       <div class="auto-illustrator-novelai-preset-grid">
         <label for="${UI_ELEMENT_IDS.NOVELAI_QUALITY_PRESET}">
@@ -1790,14 +1815,7 @@ export function createSettingsUI(): string {
                   <i class="fa-solid fa-book"></i>
                   <span>${t('settings.tutorialLink')}</span>
                 </a>
-                <button id="${UI_ELEMENT_IDS.SERVER_PLUGIN_INSTALL_HELP}" class="menu_button menu_button_icon auto-illustrator-info-action" type="button">
-                  <i class="fa-solid fa-circle-question"></i>
-                  <span>${t('settings.serverPluginInstallHelp')}</span>
-                </button>
               </div>
-            </div>
-            <div class="auto-illustrator-status-stack">
-              <div id="${UI_ELEMENT_IDS.SERVER_PLUGIN_STATUS}" class="auto-illustrator-server-plugin-status is-checking">${t('serverPlugin.checking')}</div>
             </div>
             <details class="auto-illustrator-nai-note">
               <summary>${t('settings.novelAiV5NoteTitle')}</summary>

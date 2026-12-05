@@ -8,7 +8,7 @@ import {describe, it, expect, beforeEach, vi} from 'vitest';
 import {QueueProcessor} from './queue_processor';
 import {ImageGenerationQueue} from './streaming_image_queue';
 import {createMockContext} from './test_helpers';
-import {getDefaultSettings} from './settings';
+import {getDefaultSettings, EXTENSION_NAME} from './settings';
 
 describe('QueueProcessor', () => {
   let processor: QueueProcessor;
@@ -276,43 +276,30 @@ describe('QueueProcessor', () => {
     });
 
     it('should keep random Vibe combination metadata on deferred images', async () => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({token: 'csrf'}),
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({
-            format: 'png',
-            data: 'AAAA',
-            updatedReferences: [
-              {
-                id: 'item1',
-                name: 'Item 1',
-                dataUrl: '',
-                tags: [],
-                enabled: true,
-                addedAt: 1,
-                encodedVibes: [
-                  {
-                    model: 'nai-diffusion-4-curated-preview',
-                    informationExtracted: 0,
-                    sourceFingerprint: '',
-                    encoded: 'NEW-ENCODED',
-                    createdAt: 2,
-                  },
-                ],
-              },
-            ],
-          }),
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({path: 'https://example.com/vibe.png'}),
-        });
+      const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+      const fetchMock = vi.fn(async (url: string) => {
+        if (url === '/csrf-token')
+          return new Response(JSON.stringify({token: 'csrf'}));
+        if (url.endsWith('/ai/encode-vibe'))
+          return new Response(new Uint8Array([1, 2, 3, 4]));
+        if (url.endsWith('/ai/generate-image')) return new Response(png);
+        if (url === '/api/images/upload')
+          return new Response(
+            JSON.stringify({path: 'https://example.com/vibe.png'})
+          );
+        throw new Error(`Unexpected URL: ${url}`);
+      });
       vi.stubGlobal('fetch', fetchMock);
+      mockSettings.novelAiConnections = [
+        {
+          id: 'nai_official',
+          name: 'NAI',
+          url: 'https://image.novelai.net',
+          key: 'test-key',
+        },
+      ];
+      mockSettings.novelAiConnectionId = 'nai_official';
+      mockContext.extensionSettings[EXTENSION_NAME] = mockSettings;
 
       mockSettings.vibeTransferEnabled = true;
       mockSettings.generationStyleMode = 'random';
@@ -342,14 +329,8 @@ describe('QueueProcessor', () => {
           tags: [],
           createdAt: 1,
           updatedAt: 1,
-          encodings: {
-            v4curated: {
-              unknown: {
-                encoding: 'encoded',
-                params: {information_extracted: 0},
-              },
-            },
-          },
+          encodings: {},
+          source: {dataUrl: 'data:image/png;base64,QUJDRA=='},
           generation: {
             strength: 0.6,
             information_extracted: 0,
@@ -389,7 +370,7 @@ describe('QueueProcessor', () => {
       expect(
         mockSettings.vibeTransferLibraryItems[0].encodings.v4curated
           .information_0_000.encoding
-      ).toBe('NEW-ENCODED');
+      ).toBe('AQIDBA==');
     });
 
     it('should return early if no queued prompts', async () => {

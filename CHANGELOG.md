@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [1.18.0] - 2026-12-05
+
+### Added
+
+- **Native NovelAI connections** — Configure official or native relay endpoints and credentials; explicitly enable a connection for ordinary generation, Vibe and inpainting.
+- **Relay model discovery** — Fetch and cache model lists per connection, with an optional model-list URL and explicit model selection.
+
+### Changed
+
+- **No companion Server Plugin** — Vibe encoding, generation, inpainting and upscaling now run from the frontend. New reference sources and Vibe-only migration backups use SillyTavern's core user-file storage.
+- **Preserved update behavior** — Ordinary generation still defaults to `/sd`. Existing reference images, encodings and combinations remain available, including legacy hash-based source files. Installed old backend copies and user files are not automatically removed.
+- **Official advanced features by default** — With direct mode off, Vibe and inpainting use the official connection. Selecting or editing a relay does not activate it; enabling direct mode activates the selected connection.
+- **V5 Curated inpainting** — Uses the corresponding native V5 inpainting model.
+
+### Fixed
+
+- **Persistent prompt retry** — Manual prompt-generation retry stays available after repeated failures or empty results, and prevents duplicate concurrent retries.
+
+### Upgrade Note
+
+- Update the frontend extension and refresh the page. No backend installation, global configuration change or SillyTavern restart is required.
+- Enter the official Key once for Vibe/inpainting, or configure a relay and explicitly enable its connection. Ordinary `/sd` continues to use SillyTavern's saved credentials.
+- Relay browser access requires CORS and the relevant native NAI endpoints. A model listing alone does not prove Vibe or inpainting support.
+- Keep existing reference files. If a source is unavailable, its metadata and matching encodings are retained; re-import the source to encode new parameters.
+
 ## [1.17.0] - 2026-09-06
 
 ### Added

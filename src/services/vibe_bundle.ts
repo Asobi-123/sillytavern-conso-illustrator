@@ -292,6 +292,9 @@ function normalizeEncodingVariant(
 
   return {
     encoding,
+    ...(typeof value.sourceFingerprint === 'string'
+      ? {sourceFingerprint: value.sourceFingerprint}
+      : {}),
     ...(params ? {params} : {}),
     ...(createdAt !== undefined && createdAt > 0 ? {createdAt} : {}),
   };
@@ -349,19 +352,20 @@ export function findVibeEncodingForModel(
   item: VibeLibraryItem,
   model: string
 ): VibeBundleEncodingVariant | null {
-  const preferredKeys = [
-    modelToVibeBundleKey(model),
-    model,
-    item.importInfo?.model ? modelToVibeBundleKey(item.importInfo.model) : '',
-    item.importInfo?.model ?? '',
-  ].filter(Boolean);
+  const preferredKeys = [modelToVibeBundleKey(model), model].filter(Boolean);
 
   for (const key of preferredKeys) {
     const slots = item.encodings[key];
     if (!slots) continue;
     const preferred = slots[VIBE_BUNDLE_DEFAULT_ENCODING_SLOT];
-    if (preferred?.encoding) return preferred;
-    const first = Object.values(slots).find(variant => variant.encoding);
+    const matchesSource = (variant: VibeBundleEncodingVariant): boolean =>
+      !variant.sourceFingerprint ||
+      !item.source?.fingerprint ||
+      variant.sourceFingerprint === item.source.fingerprint;
+    if (preferred?.encoding && matchesSource(preferred)) return preferred;
+    const first = Object.values(slots).find(
+      variant => variant.encoding && matchesSource(variant)
+    );
     if (first) return first;
   }
 
@@ -373,12 +377,7 @@ export function findVibeEncodingForModelAndInformation(
   model: string,
   informationExtracted: number
 ): VibeBundleEncodingVariant | null {
-  const preferredKeys = [
-    modelToVibeBundleKey(model),
-    model,
-    item.importInfo?.model ? modelToVibeBundleKey(item.importInfo.model) : '',
-    item.importInfo?.model ?? '',
-  ].filter(Boolean);
+  const preferredKeys = [modelToVibeBundleKey(model), model].filter(Boolean);
 
   for (const key of preferredKeys) {
     const slots = item.encodings[key];
@@ -386,6 +385,9 @@ export function findVibeEncodingForModelAndInformation(
     const matching = Object.values(slots).find(
       variant =>
         variant.encoding &&
+        (!variant.sourceFingerprint ||
+          !item.source?.fingerprint ||
+          variant.sourceFingerprint === item.source.fingerprint) &&
         typeof variant.params?.information_extracted === 'number' &&
         Math.abs(variant.params.information_extracted - informationExtracted) <
           0.000001
@@ -915,6 +917,7 @@ export function legacyReferenceToVibeLibraryItem(
     source: {
       ...(reference.dataUrl ? {dataUrl: reference.dataUrl} : {}),
       ...(reference.sourceHash ? {hash: reference.sourceHash} : {}),
+      ...(reference.sourcePath ? {path: reference.sourcePath} : {}),
       ...(normalizedSource
         ? {fingerprint: fingerprintString(normalizedSource)}
         : {}),

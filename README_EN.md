@@ -51,13 +51,13 @@ Full setup walkthrough: [Beginner Tutorial (Chinese)](docs/QUICKSTART_CN.md).
 - Recommended settings: 832x1216, 23 steps, CFG 7, `k_euler_ancestral`, `karras`
 - Opus Anlas Guard range: no more than 1024x1024 total pixels and no more than 28 steps
 - V5 does not support Vibe Transfer at launch; use V4/V4.5 when Vibe is required
-- V5 Full inpainting uses its V5 model; V5 Curated currently uses V4.5 Curated inpainting
+- V5 Full inpainting uses its V5 model; V5 Curated uses V5 Curated inpainting
 
 ### NovelAI Quality Tags and UC
 
 Open the floating panel's Main tab and expand **NovelAI generation enhancements** below Regex. Quality Tags and UC Presets are append-only: Quality Tags are added to the positive prompt and UC is added to the negative prompt. Existing prompt text is never replaced; choose `None` to append nothing.
 
-The Standalone tab also has a quick selector that follows the main setting by default. Turn that off for a one-off standalone generation without changing the global default. Normal `/sd` generation does not need the companion server plugin; Vibe Transfer and Inpaint require the synchronized advanced plugin.
+The Standalone tab also has a quick selector that follows the main setting by default. Turn that off for a one-off standalone generation without changing the global default. Normal `/sd` generation does not need the companion server plugin; Vibe Transfer and Inpaint use the configured direct NovelAI connection.
 
 ---
 
@@ -160,16 +160,21 @@ Shared API and Independent API targets are generated separately, and drafts requ
 
 ---
 
-## NovelAI Advanced Backend Features (Optional)
+## NovelAI connections and advanced features
 
-Some NovelAI advanced features require the companion server plugin: Vibe Transfer and Inpaint. Normal `/sd` generation works with only the frontend extension, but these advanced features need the backend folder.
+No companion Server Plugin is required. Configure an official Key or a native NAI relay in **NovelAI connection**. With direct mode off, Vibe Transfer and inpainting use the official connection; enabling direct mode activates the selected connection for ordinary generation, Vibe and inpainting. Relays must support browser CORS and the corresponding native NAI endpoints.
 
-Backend folder: `server-plugin/auto-illustrator-nai-advanced`. Install it, enable `enableServerPlugins`, and restart SillyTavern before using advanced features. Replace the folder under SillyTavern `plugins/` only when the panel reports an outdated backend plugin or release notes explicitly mention backend changes.
+Relay connections include **Fetch models**, reading `/v1/models` by default with an optional full URL override. Fetching never changes the active model; select one explicitly. A listing does not verify Vibe or inpainting support.
 
-- **Vibe Transfer**: adds reference-image or encoded-Vibe conditioning for NovelAI V4/V4.5. NovelAI V5 does not support Vibe Transfer at launch.
-- **Inpaint**: paint a mask on an existing image, preview the edit, then append or replace. V5 Full uses V5 inpainting; V5 Curated currently falls back to V4.5 Curated inpainting.
+Ordinary generation still follows SillyTavern `/sd` by default. Enable direct generation explicitly to use the selected NAI connection for ordinary images. Other image sources are unaffected.
 
-Full installation and usage: [NovelAI advanced backend tutorial](docs/QUICKSTART_CN.md#novelai-高级后端功能可选进阶).
+Update the frontend extension and refresh the page. Existing Vibe images, encodings and groups are retained, using SillyTavern core file storage. Enter the direct connection Key once: SillyTavern does not expose its saved Key to the browser by default. No secret-exposure setting, config change or SillyTavern restart is required.
+
+An installed old companion can remain temporarily; the frontend no longer calls it. Do not delete the old Vibe source directory or disable Server Plugins needed by other extensions.
+
+V4/V4.5 support Vibe; V5 Vibe remains unavailable. V5 Full and Curated use their corresponding inpainting models.
+
+See [connection and migration instructions](docs/QUICKSTART_CN.md#novelai-连接与高级功能).
 
 ---
 
@@ -195,8 +200,8 @@ Long text editors support fullscreen viewing/editing. The original image action 
 | Problem | Quick Fix |
 |---------|-----------|
 | No images generated | Make sure `/sd` command works first — the plugin depends on SillyTavern's Image Generation extension |
-| Vibe Transfer does not affect output | Make sure `auto-illustrator-nai-advanced` is installed into SillyTavern's `plugins/` directory, `enableServerPlugins: true` is set in `config.yaml`, and SillyTavern has been restarted |
-| Inpaint is unavailable | Install or update the companion server plugin, enable `enableServerPlugins: true`, and restart SillyTavern |
+| Vibe Transfer does not affect output | Configure a connection Key; verify the model, CORS and encode-vibe support |
+| Inpaint is unavailable | Configure a connection Key and verify native inpainting/CORS support |
 | Images appear then disappear | Check browser console for errors; verify image storage path exists |
 | Independent mode fails and you do not know where to look | The plugin now shows a failure toast with the likely reason. If the affected chat message still has no prompt tags, it also shows a **Retry Prompt Generation** button on that message. If it says the main reply was empty, first make sure your main API is switched back to Chat Completion. If it says API request failed or returned empty, check the independent LLM configuration |
 | Wrong character appearance | Use **Character Fixed Tags** to lock visual tags per character |
@@ -235,8 +240,8 @@ For detailed troubleshooting, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING
 | Tag Catalog / AI Candidate Tags | - | - | Supported |
 | Preset Adapter | - | - | Supported |
 | Random SD Style | - | - | Supported |
-| NovelAI Vibe Transfer | - | - | Supported (requires companion server plugin) |
-| NovelAI Inpaint | - | - | Supported (requires companion server plugin) |
+| NovelAI Vibe Transfer | - | - | Supported (frontend direct connection) |
+| NovelAI Inpaint | - | - | Supported (frontend direct connection) |
 | Standalone Workbench | - | - | Supported |
 | Guidelines Presets | - | - | Supported |
 | Collapsible Settings | - | - | Supported |

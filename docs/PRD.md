@@ -1,8 +1,8 @@
 # Product Requirements Document (PRD)
 # SillyTavern Auto Illustrator
 
-**Version**: 1.17.0
-**Last Updated**: 2026-09-06
+**Version**: 1.18.0
+**Last Updated**: 2026-12-05
 **Purpose**: Define desired behaviors for all features to prevent regressions
 
 ---
@@ -684,7 +684,7 @@ Result: Operations run concurrently, no conflicts (different messages)
 | Randomize Vibe Combination | Boolean | true/false | false | Pick a random saved Vibe combination before each generation in random mode |
 | Vibe Combination Pool Whitelist | string[] | combination IDs | [] | Empty = all eligible; non-empty = restrict to listed Vibe combinations |
 | Generation Style Presets | Preset[] | named presets | [] | Saved pairings of SD Style and Vibe combination for fixed generation |
-| NovelAI Vibe Transfer | Boolean | true/false | false | Use NovelAI reference-image conditioning through the companion advanced backend route |
+| NovelAI Vibe Transfer | Boolean | true/false | false | Use reference-image conditioning through the selected native NAI connection |
 | Vibe Library Items | Vibe[] | library is not capped at 16; max 16 enabled per generation | [] | Source-image or encoded-only Vibe items managed by Vibe Manager |
 | Vibe Combinations | Combination[] | saved sets | [] | Saved enabled Vibe item IDs and per-card Strength / Information values |
 | Vibe Reference Images | Image[] | legacy migrated field | [] | Legacy reference image storage migrated into Vibe Library Items |
@@ -782,7 +782,26 @@ Result:
 
 ### 8.7 NovelAI Diffusion V5 Compatibility
 
-**NAI5-001**: When the active image source is NovelAI and SillyTavern's native `#sd_model` list lacks V5, the extension must add V5 Curated (`nai-diffusion-5-curated`) and V5 Full (`nai-diffusion-5-full`) without bypassing the native `/sd` command.
+**Frontend migration contract (supersedes companion-backend requirements below)**:
+Ordinary generation continues through `/sd` by default. Users may explicitly
+select a native NovelAI connection for direct generation. Vibe Transfer and
+inpainting use the official connection from the browser by default, without a
+companion server plugin. Enabling direct mode makes ordinary generation, Vibe
+and inpainting all use the explicitly selected connection; merely selecting or
+editing a relay while direct mode is off must not activate it. Credentials are explicitly configured once; the extension must not
+export SillyTavern secrets or require `allowKeysExposure`. Existing source hashes,
+encoded Vibes, groups and settings survive extension updates. Source images use
+SillyTavern's built-in user-file APIs, including reads of the legacy source
+directory; uploaded bytes must be verified before inline data is removed.
+No migration may delete existing user files, reset settings, silently switch
+models/connections, or retry a potentially billed generation after a network
+failure. Native `/sd` remains usable without configuring a direct connection.
+
+**NAI-CONNECTION-001**: Editing or selecting a relay while direct mode is off must not redirect Vibe/inpainting away from the official connection. Missing official credentials must not trigger a relay fallback. No companion backend or secret exposure is required.
+
+**NAI-CONNECTION-002**: Relay connections may fetch their model list with an explicit read-only authenticated GET. Fetching does not generate, encode, switch models or prove advanced capabilities. Filter to native NAI text-to-image model IDs; cache per connection; apply a model only after an explicit selection, preserving settings across reloads and not modifying other image sources. Late responses for edited/deleted connections must be ignored.
+
+**NAI5-001**: When the active image source is NovelAI and SillyTavern's native `#sd_model` list lacks V5, the extension must add V5 Curated (`nai-diffusion-5-curated`) and V5 Full (`nai-diffusion-5-full`) while retaining the native `/sd` default; direct NAI generation is an explicit user choice.
 
 **NAI5-002**: The compatibility layer must preserve a selected V5 model across native selector refreshes, must not duplicate or relabel V5 options supplied by a newer SillyTavern, and must not alter selectors for other image sources.
 
@@ -792,9 +811,9 @@ Result:
 
 **NAI5-005**: V5 Vibe Transfer is unsupported at launch. A V5 generation with active Vibe references must fail locally with an actionable localized message before an advanced NovelAI request. It must not silently discard Vibe or change the selected text-to-image model.
 
-**NAI5-006**: V5 Full inpainting uses `nai-diffusion-5-full-inpainting`. V5 Curated inpainting temporarily uses `nai-diffusion-4-5-curated-inpainting` to match the launch behavior of NovelAI's frontend.
+**NAI5-006**: V5 Full inpainting uses `nai-diffusion-5-full-inpainting`. V5 Curated inpainting uses `nai-diffusion-5-curated-inpainting`.
 
-**Anti-pattern**: do not modify SillyTavern core, add a second NovelAI credential, claim V5 Vibe support, or route ordinary V5 text-to-image around `/sd`.
+**Anti-pattern**: do not modify SillyTavern core, export its secrets, claim V5 Vibe support, or silently change the default `/sd` route.
 
 ### 8.7.1 NovelAI Quality Tags and UC Presets
 
@@ -832,7 +851,7 @@ Users should be able to edit an existing generated image by painting a mask, the
 
 **INPAINT-007**: The generated image must be linked to the original prompt node when the prompt is unchanged. If the user edits the prompt, create a child prompt node and link the generated image to the child.
 
-**INPAINT-008**: The client must send the base image, mask image, dimensions, strength, color correction flag, and the current NovelAI generation parameters through the companion server plugin route.
+**INPAINT-008**: The client must send the base image, mask image, dimensions, strength, color correction flag, and the current NovelAI generation parameters through the browser-native NAI client.
 
 **INPAINT-009**: Large source images, masks, and edit history must not be stored in extension settings. The editor should keep bitmap state temporary and only persist normal image/prompt registry data after generation.
 
@@ -854,7 +873,7 @@ Users should be able to edit an existing generated image by painting a mask, the
 
 **INPAINT-018**: The mobile editor layout must constrain non-canvas controls to the dialog width. Large image canvases may scroll inside the canvas viewport, but prompts, hints, and parameter controls must not be clipped by horizontal overflow.
 
-**SERVER-PLUGIN-001**: The frontend must check the companion server plugin status route and compare a backend version fingerprint against the frontend's expected fingerprint. If the server plugin is missing or stale, the main info card should show that manual server-plugin folder update is required.
+**NAI-CONNECTION-001**: All advanced NAI operations must work without the companion plugin. Direct credentials are configured explicitly; no plugin version check or secret export is required.
 
 **Anti-Patterns**
 
@@ -866,11 +885,11 @@ Users should be able to edit an existing generated image by painting a mask, the
 
 **Users can opt in to NovelAI Vibe Transfer by adding one or more reference images. This adds reference-image conditioning to NovelAI image generation while preserving the existing prompt, negative prompt, common tags, random SD Style, queue, and storage behaviors.**
 
-**VIBE-001**: When `vibeTransferEnabled` is `false` (default), the extension MUST call the normal `/sd` slash command exactly as before. The advanced backend route MUST NOT be contacted.
+**VIBE-001**: When `vibeTransferEnabled` is `false` (default), the extension MUST preserve the normal `/sd` default; an explicitly selected NAI direct mode may instead use the configured connection.
 
-**VIBE-002**: When enabled but no valid reference image exists, generation MUST fall back to the normal `/sd` route. It MUST NOT silently pretend Vibe Transfer was applied.
+**VIBE-002**: When enabled but no valid reference image exists, generation MUST use the selected ordinary-generation mode (native `/sd` by default). It MUST NOT silently pretend Vibe Transfer was applied.
 
-**VIBE-003**: When enabled and at least one valid reference image exists, generation MUST use the NovelAI advanced backend route and send:
+**VIBE-003**: When enabled and at least one valid reference image exists, generation MUST use the browser-native NovelAI connection. Its internal reference resolution keeps:
 - `reference_image_multiple`
 - `reference_source_hash_multiple`
 - `reference_information_extracted_multiple`
@@ -884,13 +903,13 @@ Users should be able to edit an existing generated image by painting a mask, the
 
 **VIBE-007**: The advanced route must save the returned image through SillyTavern image upload so existing per-chat and standalone image folder behavior still works.
 
-**VIBE-008**: If the companion advanced backend route is unavailable or NovelAI returns an error, users must receive a categorized image-generation failure reason. The extension MUST NOT return a successful image placeholder for a failed Vibe request.
+**VIBE-008**: If the configured NAI connection is unavailable or NovelAI returns an error, users must receive a categorized image-generation failure reason. The extension MUST NOT return a successful image placeholder for a failed Vibe request.
 
 **VIBE-009**: For NovelAI V4/V4.5, encoded vibe cache entries MUST be keyed by current SD/NAI model, Information Extracted value, and reference-image source fingerprint. Matching cache entries are reused; cache misses call `encode-vibe`.
 
 **VIBE-010**: Vibe presets MUST store the enabled Vibe IDs and their per-card Strength / Information Extracted values. They MUST NOT pin one specific encoded cache entry.
 
-**VIBE-011**: Uploaded Vibe source images MUST be compressed before persistence and stored through the companion backend source-image store. Extension settings MUST retain source hashes and encoded Vibe cache data, not inline source-image base64, after backend storage succeeds.
+**VIBE-011**: Uploaded Vibe source images MUST be compressed before persistence and stored through SillyTavern core user-file APIs. Extension settings MUST retain source hashes and encoded Vibe cache data, not inline source-image base64, after native file storage and verification succeed.
 
 **VIBE-012**: Reference image tags are user labels for organization and search only. They MUST NOT be sent to NovelAI or injected into prompts.
 
@@ -922,11 +941,11 @@ Users should be able to edit an existing generated image by painting a mask, the
 
 **VIBE-026**: Vibe Manager MUST provide one unified export action for the currently enabled Vibes. One enabled Vibe exports as a standard `novelai-vibe-transfer` item without a wrapper. Multiple enabled Vibes export as Vibe Group JSON with `groups`, `vibeData`, `vibePresets`, and `presetImages`. Separate per-card export controls MUST NOT be required.
 
-**VIBE-027**: A standard Vibe item with `type: image` MUST import its `image`, `thumbnail`, and encoding caches. The source image MUST move to the companion backend content-addressed source store before settings are saved when that backend is available; settings retain the source hash, MIME type, fingerprint, thumbnail, and encodings. If source storage fails, the inline image MUST remain available instead of being discarded.
+**VIBE-027**: A standard Vibe item with `type: image` MUST import its `image`, `thumbnail`, and encoding caches. The source image MUST move to core user-file storage and be verified before inline data is removed; settings retain the source hash, MIME type, fingerprint, thumbnail, and encodings. If source storage fails, the inline image MUST remain available instead of being discarded.
 
-**VIBE-028**: Unified export MUST default to encoding-only JSON, including for source-backed Vibes. Vibe Manager MUST provide a persisted **Include source images** checkbox, disabled by default. When enabled, export MUST retrieve hash-backed source bytes from the companion backend without writing them back into settings, emit source-backed Vibes as `type: image` with the source `image`, preserve an available `thumbnail`, and generate a bounded JPEG export thumbnail when one is missing. Generated export thumbnails MUST NOT be written back into settings. Encoded-only Vibes stay `type: encoding`; mixed image-backed and encoded-only items MUST remain valid inside one Group JSON, and imported image-backed items MUST remain re-encodable when model or Information Extracted changes.
+**VIBE-028**: Unified export MUST default to encoding-only JSON, including for source-backed Vibes. Vibe Manager MUST provide a persisted **Include source images** checkbox, disabled by default. When enabled, export MUST retrieve hash-backed source bytes from core user-file storage without writing them back into settings, emit source-backed Vibes as `type: image` with the source `image`, preserve an available `thumbnail`, and generate a bounded JPEG export thumbnail when one is missing. Generated export thumbnails MUST NOT be written back into settings. Encoded-only Vibes stay `type: encoding`; mixed image-backed and encoded-only items MUST remain valid inside one Group JSON, and imported image-backed items MUST remain re-encodable when model or Information Extracted changes.
 
-**Anti-pattern**: do not add a NovelAI token field to Auto Illustrator settings. The companion route reuses the NovelAI key already stored in SillyTavern secrets.
+**Anti-pattern**: do not export SillyTavern secrets or silently switch endpoints. Direct credentials are entered explicitly; native `/sd` continues using its existing credentials.
 
 ---
 

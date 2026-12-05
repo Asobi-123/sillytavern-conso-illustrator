@@ -4,6 +4,7 @@ import {
   generateNovelAiInpaintImage,
 } from './inpainting';
 import {clearCsrfTokenCache} from '../utils/api';
+import {EXTENSION_NAME} from '../constants';
 
 vi.mock('../logger', () => ({
   createLogger: () => ({
@@ -20,6 +21,17 @@ function createContext(): SillyTavernContext {
     name1: 'User',
     name2: 'Alice',
     extensionSettings: {
+      [EXTENSION_NAME]: {
+        novelAiConnections: [
+          {
+            id: 'nai_official',
+            name: 'NAI',
+            url: 'https://image.novelai.net',
+            key: 'test-key',
+          },
+        ],
+        novelAiConnectionId: 'nai_official',
+      },
       sd: {
         prompt_prefix: 'best quality, {prompt}',
         negative_prompt: 'bad hands',
@@ -218,60 +230,46 @@ describe('inpainting service', () => {
     ).toThrow('Invalid inpaint canvas dimensions');
   });
 
-  it('calls inpaint route and uploads returned base64 image', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({token: 'csrf'}),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({format: 'png', data: 'IMAGEBASE64'}),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({path: '/user/images/Alice/inpaint.png'}),
-      });
+  it('directly sends infill and saves through core, without any companion route', async () => {
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/ai/generate-image')) {
+        expect(JSON.parse(init!.body as string)).toMatchObject({
+          action: 'infill',
+          model: 'nai-diffusion-4-5-full-inpainting',
+          parameters: {image: 'QUJDRA==', mask: '////', strength: 0.6},
+        });
+        return new Response(png);
+      }
+      if (url === '/csrf-token')
+        return new Response(JSON.stringify({token: 'csrf'}));
+      if (url === '/api/images/upload')
+        return new Response(
+          JSON.stringify({path: '/user/images/Alice/inpaint.png'})
+        );
+      throw new Error(`Unexpected URL: ${url}`);
+    });
     vi.stubGlobal('fetch', fetchMock);
-
-    const path = await generateNovelAiInpaintImage(
-      {
-        prompt: 'castle',
-        baseImageDataUrl: 'QUJDRA==',
-        maskDataUrl: '////',
-        width: 512,
-        height: 512,
-        strength: 0.6,
-      },
-      createContext()
-    );
-
-    expect(path).toBe('/user/images/Alice/inpaint.png');
+    expect(
+      await generateNovelAiInpaintImage(
+        {
+          prompt: 'castle',
+          baseImageDataUrl: 'QUJDRA==',
+          maskDataUrl: '////',
+          width: 512,
+          height: 512,
+          strength: 0.6,
+        },
+        createContext()
+      )
+    ).toBe('/user/images/Alice/inpaint.png');
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(fetchMock.mock.calls[1][0]).toBe(
-      '/api/plugins/auto-illustrator-nai-advanced/generate-inpaint-image'
-    );
-    expect(fetchMock.mock.calls[2][0]).toBe('/api/images/upload');
   });
-
-  it('surfaces JSON error details from failed inpaint route responses', async () => {
+  it('surfaces bounded status codes without reflecting upstream secrets', async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({token: 'csrf'}),
-      })
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 500,
-        text: async () =>
-          JSON.stringify({
-            error: 'NovelAI inpaint generation failed: 400 bad mask',
-          }),
-      });
+      .mockResolvedValue(new Response('private upstream data', {status: 400}));
     vi.stubGlobal('fetch', fetchMock);
-
     await expect(
       generateNovelAiInpaintImage(
         {
@@ -284,8 +282,7 @@ describe('inpainting service', () => {
         },
         createContext()
       )
-    ).rejects.toMatchObject({
-      detail: 'NovelAI inpaint generation failed: 400 bad mask',
-    });
+    ).rejects.toMatchObject({detail: 'HTTP 400'});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

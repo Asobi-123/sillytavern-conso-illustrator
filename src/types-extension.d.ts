@@ -4,6 +4,10 @@
 
 declare global {
   interface AutoIllustratorSettings {
+    novelAiConnections?: import('./services/novelai_connections').NovelAiConnection[];
+    novelAiConnectionId?: string;
+    novelAiDirectGeneration?: boolean;
+    vibeSourceMigrationBackupPath?: string;
     /** Image retention period in days (1-7) */
     imageRetentionDays?: number;
     /** Prompt library entries stored in extension settings */

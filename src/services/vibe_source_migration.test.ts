@@ -1,253 +1,199 @@
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
-  migrateVibeLibraryItemsToBackend,
-  migrateVibeSourcesToBackend,
+  migrateVibeLibraryItemsToFiles,
+  migrateVibeSourcesToFiles,
   needsVibeSourceMigration,
 } from './vibe_source_migration';
-import {VibeSourceBackendUnavailableError} from './vibe_source_client';
-
-vi.mock('../logger', () => ({
-  createLogger: () => ({
-    trace: vi.fn(),
-    info: vi.fn(),
-    debug: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
-}));
-
-const saveSettings = vi.fn();
-vi.mock('../settings', () => ({
-  saveSettings: (...args: unknown[]) => saveSettings(...args),
-}));
-
-const storeVibeSources = vi.fn();
-vi.mock('./vibe_source_client', async () => {
-  const actual = await vi.importActual<typeof import('./vibe_source_client')>(
-    './vibe_source_client'
+import {
+  clearVibeSourcePathCache,
+  sourceContentHash,
+} from './vibe_source_client';
+import {base64ToBytes, bytesToBase64} from './image_binary';
+import {clearCsrfTokenCache} from '../utils/api';
+import type {VibeLibraryItem} from '../types';
+const save = vi.hoisted(() => vi.fn());
+vi.mock('../settings', () => ({saveSettings: save}));
+const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+const image = `data:image/png;base64,${bytesToBase64(png)}`;
+const hash = sourceContentHash(png);
+const path = `/user/files/auto-illustrator-vibe-${hash}.png`;
+const legacy = `/user/files/auto-illustrator-vibe-source/${hash}.png`;
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: {'Content-Type': 'application/json'},
+  });
+const item = (extra: Partial<VibeLibraryItem> = {}): VibeLibraryItem => ({
+  id: 'v1',
+  name: 'original',
+  tags: [],
+  enabled: true,
+  createdAt: 1,
+  updatedAt: 1,
+  source: {dataUrl: image, fingerprint: 'original-fingerprint'},
+  encodings: {
+    'v4-5full': {
+      unknown: {encoding: 'already-paid', params: {information_extracted: 1}},
+    },
+  },
+  ...extra,
+});
+const config = (items: VibeLibraryItem[]) =>
+  ({
+    vibeTransferLibraryItems: items,
+    vibeTransferReferenceImages: [],
+    novelAiConnections: [
+      {
+        id: 'nai_official',
+        name: 'NovelAI',
+        url: 'https://image.novelai.net',
+        key: 'never-backup-this-key',
+      },
+    ],
+  }) as unknown as AutoIllustratorSettings;
+let files: Map<string, Uint8Array>;
+let fetchMock: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  files = new Map();
+  clearCsrfTokenCache();
+  clearVibeSourcePathCache();
+  save.mockClear();
+  fetchMock = vi.fn(
+    async (url: string, init?: RequestInit): Promise<Response> => {
+      if (url === '/csrf-token') return json({token: 'csrf'});
+      const body = init?.body ? JSON.parse(init.body as string) : {};
+      if (url === '/api/files/verify')
+        return json(
+          Object.fromEntries(
+            body.urls.map((path: string) => [path, files.has(path)])
+          )
+        );
+      if (url === '/api/files/upload') {
+        const path = `/user/files/${body.name}`;
+        files.set(path, base64ToBytes(body.data));
+        return json({path});
+      }
+      return files.has(url)
+        ? new Response(files.get(url), {headers: {'Content-Type': 'image/png'}})
+        : new Response('', {status: 404});
+    }
   );
-  return {
-    ...actual,
-    storeVibeSources: (...args: unknown[]) => storeVibeSources(...args),
-  };
+  vi.stubGlobal('fetch', fetchMock);
 });
-
-function createContext(): SillyTavernContext {
-  return {} as unknown as SillyTavernContext;
-}
-
-function createSettings(
-  partial: Partial<AutoIllustratorSettings>
-): AutoIllustratorSettings {
-  return partial as unknown as AutoIllustratorSettings;
-}
-
-const INLINE_A = 'data:image/jpeg;base64,AAAAA';
-const INLINE_B = 'data:image/jpeg;base64,BBBBB';
-
 afterEach(() => {
-  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  clearCsrfTokenCache();
+  clearVibeSourcePathCache();
 });
 
-describe('needsVibeSourceMigration', () => {
-  it('is true when a library item still has inline source base64', () => {
-    const settings = createSettings({
-      vibeTransferLibraryItems: [
-        {
-          id: 'i1',
-          name: 'one',
-          enabled: true,
-          tags: [],
-          createdAt: 1,
-          updatedAt: 1,
-          source: {dataUrl: INLINE_A},
-          encodings: {},
-        },
-      ],
+describe('frontend source migration', () => {
+  it('backs up Vibes without keys, migrates bytes, and preserves cached encodings and fingerprints', async () => {
+    const settings = config([item()]);
+    expect(
+      await migrateVibeSourcesToFiles(settings, {} as SillyTavernContext)
+    ).toEqual({migrated: 1, skipped: false});
+    const migrated = settings.vibeTransferLibraryItems![0];
+    expect(migrated.source).toEqual({
+      hash,
+      path,
+      mimeType: 'image/png',
+      fingerprint: 'original-fingerprint',
     });
-    expect(needsVibeSourceMigration(settings)).toBe(true);
-  });
-
-  it('is false when every entry already has a hash', () => {
-    const settings = createSettings({
-      vibeTransferLibraryItems: [
-        {
-          id: 'i1',
-          name: 'one',
-          enabled: true,
-          tags: [],
-          createdAt: 1,
-          updatedAt: 1,
-          source: {hash: 'deadbeef', mimeType: 'image/jpeg'},
-          encodings: {},
-        },
-      ],
-      vibeTransferReferenceImages: [
-        {
-          id: 'r1',
-          name: 'ref',
-          dataUrl: '',
-          sourceHash: 'deadbeef',
-          tags: [],
-          enabled: true,
-          addedAt: 1,
-        },
-      ],
-    });
-    expect(needsVibeSourceMigration(settings)).toBe(false);
-  });
-});
-
-describe('migrateVibeSourcesToBackend', () => {
-  it('uploads distinct images once and rewrites entries to hash references', async () => {
-    // Same inline image shared across library item + legacy reference.
-    storeVibeSources.mockResolvedValueOnce(['hash-a', 'hash-b']);
-
-    const settings = createSettings({
-      vibeTransferLibraryItems: [
-        {
-          id: 'i1',
-          name: 'one',
-          enabled: true,
-          tags: [],
-          createdAt: 1,
-          updatedAt: 1,
-          source: {dataUrl: INLINE_A, fingerprint: 'fpA'},
-          previewImage: INLINE_A,
-          encodings: {},
-        },
-        {
-          id: 'i2',
-          name: 'two',
-          enabled: true,
-          tags: [],
-          createdAt: 1,
-          updatedAt: 1,
-          source: {dataUrl: INLINE_B},
-          encodings: {},
-        },
-      ],
-      vibeTransferReferenceImages: [
-        {
-          id: 'r1',
-          name: 'ref',
-          dataUrl: INLINE_A,
-          tags: [],
-          enabled: true,
-          addedAt: 1,
-        },
-      ],
-    });
-
-    const result = await migrateVibeSourcesToBackend(settings, createContext());
-
-    // Two distinct images uploaded (INLINE_A, INLINE_B), deduplicated.
-    expect(storeVibeSources).toHaveBeenCalledTimes(1);
-    const uploaded = storeVibeSources.mock.calls[0][0] as string[];
-    expect(new Set(uploaded)).toEqual(new Set([INLINE_A, INLINE_B]));
-
-    // Library item 1 -> hash for A, inline base64 gone, fingerprint preserved.
-    const item1 = settings.vibeTransferLibraryItems![0];
-    expect(item1.source?.hash).toBeTruthy();
-    expect(item1.source?.dataUrl).toBeUndefined();
-    expect(item1.previewImage).toBeUndefined();
-    expect(item1.source?.fingerprint).toBe('fpA');
-
-    // Legacy reference sharing image A got the same hash.
-    const ref1 = settings.vibeTransferReferenceImages![0];
-    expect(ref1.sourceHash).toBe(item1.source?.hash);
-    expect(ref1.dataUrl).toBe('');
-
-    expect(result.migrated).toBe(3);
-    expect(result.skipped).toBe(false);
-    expect(saveSettings).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps inline data and skips when the backend is unavailable', async () => {
-    storeVibeSources.mockRejectedValueOnce(
-      new VibeSourceBackendUnavailableError()
+    expect(migrated.encodings['v4-5full'].unknown.encoding).toBe(
+      'already-paid'
     );
-
-    const settings = createSettings({
-      vibeTransferLibraryItems: [
-        {
-          id: 'i1',
-          name: 'one',
-          enabled: true,
-          tags: [],
-          createdAt: 1,
-          updatedAt: 1,
-          source: {dataUrl: INLINE_A},
-          encodings: {},
-        },
-      ],
+    const backup = files.get(settings.vibeSourceMigrationBackupPath!)!;
+    expect(new TextDecoder().decode(backup)).not.toContain(
+      'never-backup-this-key'
+    );
+    const calls = fetchMock.mock.calls.length;
+    expect(
+      await migrateVibeSourcesToFiles(settings, {} as SillyTavernContext)
+    ).toEqual({migrated: 0, skipped: false});
+    expect(fetchMock).toHaveBeenCalledTimes(calls);
+  });
+  it('reads old hash-only files with the companion absent, without changing cache identity', async () => {
+    files.set(legacy, png);
+    const settings = config([item({source: {hash, fingerprint: 'unchanged'}})]);
+    await migrateVibeSourcesToFiles(settings, {} as SillyTavernContext);
+    expect(settings.vibeTransferLibraryItems![0].source).toEqual({
+      hash,
+      path: legacy,
+      fingerprint: 'unchanged',
     });
-
-    const result = await migrateVibeSourcesToBackend(settings, createContext());
-
+    expect(files.has(legacy)).toBe(true);
+    expect(
+      fetchMock.mock.calls.every(
+        ([url]) => !String(url).includes('/api/plugins/')
+      )
+    ).toBe(true);
+  });
+  it('retains inline data if snapshot persistence fails', async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url === '/csrf-token' ? json({token: 'csrf'}) : json({}, 500)
+    );
+    const settings = config([item()]);
+    expect(
+      (await migrateVibeSourcesToFiles(settings, {} as SillyTavernContext))
+        .skipped
+    ).toBe(true);
+    expect(settings.vibeTransferLibraryItems![0].source?.dataUrl).toBe(image);
+  });
+  it('retains inline imports if core upload is unavailable', async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url === '/csrf-token' ? json({token: 'csrf'}) : json({}, 404)
+    );
+    const original = item();
+    const result = await migrateVibeLibraryItemsToFiles([original]);
+    expect(result.items[0]).toBe(original);
     expect(result.skipped).toBe(true);
-    expect(result.migrated).toBe(0);
-    // Inline data untouched.
-    expect(settings.vibeTransferLibraryItems![0].source?.dataUrl).toBe(
-      INLINE_A
+  });
+  it('preserves missing-source entries and does not reclassify thumbnails as source data', async () => {
+    const cached = item({source: {hash, path}, previewImage: 'thumbnail'});
+    expect(needsVibeSourceMigration(config([cached]))).toBe(false);
+    const encodedOnly = item({source: undefined, previewImage: image});
+    expect(needsVibeSourceMigration(config([encodedOnly]))).toBe(false);
+    const unchanged = await migrateVibeLibraryItemsToFiles([encodedOnly]);
+    expect(unchanged.items[0]).toBe(encodedOnly);
+    expect(unchanged.migrated).toBe(0);
+    const missing = item({source: {hash}});
+    const result = await migrateVibeLibraryItemsToFiles([missing]);
+    expect(result.items[0]).toBe(missing);
+    expect(result.items[0].encodings['v4-5full'].unknown.encoding).toBe(
+      'already-paid'
     );
-    expect(saveSettings).not.toHaveBeenCalled();
   });
-
-  it('no-ops when there is nothing to migrate', async () => {
-    const settings = createSettings({vibeTransferLibraryItems: []});
-    const result = await migrateVibeSourcesToBackend(settings, createContext());
-    expect(result).toEqual({migrated: 0, skipped: false});
-    expect(storeVibeSources).not.toHaveBeenCalled();
-  });
-});
-
-describe('migrateVibeLibraryItemsToBackend', () => {
-  it('stores an imported source before save and preserves a distinct thumbnail', async () => {
-    storeVibeSources.mockResolvedValueOnce(['source-hash']);
-    const items = [
-      {
-        id: 'image-vibe',
-        name: 'Image Vibe',
-        enabled: true,
-        tags: [],
-        createdAt: 1,
-        updatedAt: 1,
-        source: {dataUrl: INLINE_A, fingerprint: 'source-fingerprint'},
-        previewImage: INLINE_B,
-        encodings: {},
-      },
-    ];
-
-    const result = await migrateVibeLibraryItemsToBackend(items);
-
-    expect(storeVibeSources).toHaveBeenCalledWith([INLINE_A]);
-    expect(result).toMatchObject({migrated: 1, skipped: false});
-    expect(result.items[0]).toMatchObject({
-      source: {hash: 'source-hash', fingerprint: 'source-fingerprint'},
-      previewImage: INLINE_B,
+  it('does not replace an edited source with an older asynchronous snapshot', async () => {
+    const settings = config([item()]);
+    const originalFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/files/verify') {
+        settings.vibeTransferLibraryItems![0].source!.dataUrl =
+          'new-user-source';
+        settings.vibeTransferLibraryItems![0].name = 'user edit';
+      }
+      return originalFetch(url, init);
     });
-    expect(result.items[0].source?.dataUrl).toBeUndefined();
+    await migrateVibeSourcesToFiles(settings, {} as SillyTavernContext);
+    expect(settings.vibeTransferLibraryItems![0].name).toBe('user edit');
+    expect(settings.vibeTransferLibraryItems![0].source?.dataUrl).toBe(
+      'new-user-source'
+    );
   });
-
-  it('keeps imported inline source data when storage fails', async () => {
-    storeVibeSources.mockRejectedValueOnce(new Error('offline'));
-    const items = [
-      {
-        id: 'image-vibe',
-        name: 'Image Vibe',
-        enabled: true,
-        tags: [],
-        createdAt: 1,
-        updatedAt: 1,
-        source: {dataUrl: INLINE_A},
-        encodings: {},
-      },
-    ];
-
-    const result = await migrateVibeLibraryItemsToBackend(items);
-
-    expect(result).toMatchObject({migrated: 0, skipped: true});
-    expect(result.items[0].source?.dataUrl).toBe(INLINE_A);
+  it('preserves source identity edits even when the inline image is unchanged', async () => {
+    const settings = config([item()]);
+    const originalFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/files/verify') {
+        settings.vibeTransferLibraryItems![0].source!.fingerprint =
+          'new-source-identity';
+      }
+      return originalFetch(url, init);
+    });
+    await migrateVibeSourcesToFiles(settings, {} as SillyTavernContext);
+    expect(settings.vibeTransferLibraryItems![0].source).toEqual({
+      dataUrl: image,
+      fingerprint: 'new-source-identity',
+    });
   });
 });

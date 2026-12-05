@@ -1,4 +1,5 @@
 import {beforeEach, describe, expect, it} from 'vitest';
+import {EXTENSION_NAME} from '../constants';
 import {
   initializeNovelAiV5ModelCompatibility,
   NOVELAI_MODELS,
@@ -182,6 +183,30 @@ describe('NovelAI V5 model compatibility', () => {
       'nai-diffusion-4-5-full',
       'custom-model',
     ]);
+    cleanup();
+  });
+  it('restores an explicitly selected cached relay model after native selector rebuilds', async () => {
+    const select = renderSelectors();
+    const model = 'nai-diffusion-4-5-curated';
+    const context = createContext('novel', model);
+    context.extensionSettings[EXTENSION_NAME] = {
+      novelAiConnectionId: 'relay',
+      novelAiConnections: [
+        {
+          id: 'relay',
+          name: 'Relay',
+          url: 'https://relay.test',
+          key: 'key',
+          models: [model],
+        },
+      ],
+    };
+    const cleanup = initializeNovelAiV5ModelCompatibility(context);
+    expect(select.value).toBe(model);
+    select.replaceChildren(new Option('Other', 'nai-diffusion-4-5-full'));
+    await flushMutationObservers();
+    expect(select.value).toBe(model);
+    expect(context.extensionSettings.sd.model).toBe(model);
     cleanup();
   });
 });

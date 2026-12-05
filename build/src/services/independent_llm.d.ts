@@ -51,6 +51,8 @@ export declare function buildModelsUrl(baseUrl: string): string;
  * @returns Array of model ID strings
  */
 export declare function fetchAvailableModels(apiUrl: string, apiKey?: string): Promise<string[]>;
+/** Shared model-list shape parser; no credentials or provider errors are retained. */
+export declare function parseAvailableModels(data: unknown): string[];
 /**
  * Calls an independent LLM API for text generation.
  *

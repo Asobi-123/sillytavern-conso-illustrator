@@ -27,8 +27,8 @@ export interface NovelAiAdvancedPayload {
     reference_encoded_vibe_multiple: (string | null)[];
     reference_source_fingerprint_multiple: string[];
     /**
-     * Content hash of each reference's source image in the backend store, or ''
-     * when the source is still inline / unavailable. Lets the backend read the
+     * Content hash of each reference's source image in core user-file storage, or ''
+     * when the source is still inline / unavailable. Lets the client read the
      * source bytes from disk when an encoding cache miss forces a re-encode.
      */
     reference_source_hash_multiple: string[];
@@ -53,3 +53,4 @@ export declare function buildNovelAiAdvancedPayload(prompt: string, context: Sil
 export declare function mergeVibeTransferReferenceUpdates(existingReferences: VibeTransferReferenceImage[], updatedReferences: VibeTransferReferenceImage[]): VibeTransferReferenceImage[];
 export declare function mergeVibeTransferLibraryItemUpdates(existingItems: VibeLibraryItem[], updatedReferences: VibeTransferReferenceImage[]): VibeLibraryItem[];
 export declare function generateNovelAiVibeTransferImage(prompt: string, context: SillyTavernContext, config: VibeTransferGenerationConfig, onReferencesUpdated?: (references: VibeTransferReferenceImage[]) => void, signal?: AbortSignal): Promise<string>;
+export declare function generateNovelAiDirectImage(prompt: string, context: SillyTavernContext, signal?: AbortSignal): Promise<string>;

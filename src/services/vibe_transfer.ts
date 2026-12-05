@@ -6,7 +6,6 @@
  */
 
 import {VIBE_TRANSFER} from '../constants';
-import {createLogger} from '../logger';
 import type {
   VibeLibraryItem,
   VibeTransferEncodedCache,
@@ -14,8 +13,17 @@ import type {
   VibeTransferGenerationConfig,
   VibeTransferReferenceImage,
 } from '../types';
-import {getInternalRequestHeaders} from '../utils/api';
-import {AutoIllustratorError, extractErrorMessage} from '../utils/error_utils';
+import {AutoIllustratorError} from '../utils/error_utils';
+import {getNovelAiConnection} from './novelai_connections';
+import {
+  generateNovelAi,
+  requestNovelAi,
+  upscaleNovelAi,
+} from './novelai_client';
+import {buildNovelAiRequestBody} from './novelai_request';
+import {fetchVibeSourceDataUrl} from './vibe_source_client';
+import {getVibeInlineSource} from './vibe_source_image';
+import {bytesToBase64} from './image_binary';
 import {
   buildNovelAiBasePayload,
   clamp01,
@@ -23,15 +31,12 @@ import {
   normalizeBase64Image,
   saveBase64AsFile,
 } from './novelai_common';
-import {isNovelAiV5Model} from './novelai_models';
 import {
   findVibeEncodingForModel,
   findVibeEncodingForModelAndInformation,
   modelToVibeBundleKey,
   VIBE_BUNDLE_DEFAULT_ENCODING_SLOT,
 } from './vibe_bundle';
-
-const logger = createLogger('VibeTransfer');
 
 export interface NovelAiAdvancedPayload {
   prompt: string;
@@ -55,20 +60,13 @@ export interface NovelAiAdvancedPayload {
   reference_encoded_vibe_multiple: (string | null)[];
   reference_source_fingerprint_multiple: string[];
   /**
-   * Content hash of each reference's source image in the backend store, or ''
-   * when the source is still inline / unavailable. Lets the backend read the
+   * Content hash of each reference's source image in core user-file storage, or ''
+   * when the source is still inline / unavailable. Lets the client read the
    * source bytes from disk when an encoding cache miss forces a re-encode.
    */
   reference_source_hash_multiple: string[];
   reference_information_extracted_multiple: number[];
   reference_strength_multiple: number[];
-}
-
-interface NovelAiAdvancedResponse {
-  format?: string;
-  data?: string;
-  image?: string;
-  updatedReferences?: VibeTransferReferenceImage[];
 }
 
 function findEncodedVibeCache(
@@ -103,6 +101,7 @@ function referenceToLibraryItem(
     source: {
       ...(image.dataUrl ? {dataUrl: image.dataUrl} : {}),
       ...(image.sourceHash ? {hash: image.sourceHash} : {}),
+      ...(image.sourcePath ? {path: image.sourcePath} : {}),
       ...(normalizedSource
         ? {fingerprint: fingerprintString(normalizedSource)}
         : {}),
@@ -120,8 +119,9 @@ function referenceToLegacyReference(
   return {
     id: item.legacyReferenceId ?? item.id,
     name: item.name,
-    dataUrl: item.source?.dataUrl ?? item.previewImage ?? '',
+    dataUrl: getVibeInlineSource(item),
     ...(item.source?.hash ? {sourceHash: item.source.hash} : {}),
+    ...(item.source?.path ? {sourcePath: item.source.path} : {}),
     ...(item.source?.mimeType ? {sourceMimeType: item.source.mimeType} : {}),
     tags: item.tags,
     enabled: item.enabled,
@@ -385,18 +385,18 @@ export function buildNovelAiAdvancedPayload(
   const referenceEntries = sourceItems
     .filter(item => item.enabled !== false)
     .map(item => {
-      const sourceDataUrl = item.source?.dataUrl ?? item.previewImage ?? '';
+      const sourceDataUrl = getVibeInlineSource(item);
       const normalized = sourceDataUrl
         ? normalizeBase64Image(sourceDataUrl)
         : null;
       // After migration the inline base64 is gone; the bytes live on the
-      // backend keyed by `source.hash`. Treat a stored hash as "has a source"
+      // user files keyed by `source.hash`. Treat a stored hash as "has a source"
       // so encode-cache lookup and re-encode still work.
       const sourceHash = item.source?.hash ?? '';
       const hasSource = !!normalized || !!sourceHash;
       // Fingerprint drives encode-cache matching. Prefer recomputing it from
       // inline bytes; fall back to the preserved fingerprint saved before the
-      // bytes were moved off to the backend store.
+      // bytes were moved off to core user-file storage.
       const sourceFingerprint = normalized
         ? fingerprintString(normalized)
         : item.source?.fingerprint ?? '';
@@ -483,9 +483,26 @@ export function mergeVibeTransferReferenceUpdates(
       .filter(ref => ref && typeof ref.id === 'string')
       .map(ref => [ref.id, ref])
   );
-  return existingReferences.map(
-    reference => updates.get(reference.id) ?? reference
-  );
+  return existingReferences.map(reference => {
+    const update = updates.get(reference.id);
+    if (!update) return reference;
+    const incoming = update.encodedVibes ?? [];
+    return {
+      ...reference,
+      encodedVibes: [
+        ...incoming,
+        ...(reference.encodedVibes ?? []).filter(
+          old =>
+            !incoming.some(
+              cache =>
+                cache.model === old.model &&
+                cache.informationExtracted === old.informationExtracted &&
+                cache.sourceFingerprint === old.sourceFingerprint
+            )
+        ),
+      ].slice(0, VIBE_TRANSFER.MAX_ENCODED_CACHE_PER_REFERENCE),
+    };
+  });
 }
 
 export function mergeVibeTransferLibraryItemUpdates(
@@ -518,6 +535,7 @@ export function mergeVibeTransferLibraryItemUpdates(
         ...(encodings[modelKey] ?? {}),
         [slotKey]: {
           encoding: cache.encoded,
+          sourceFingerprint: cache.sourceFingerprint,
           params: {information_extracted: cache.informationExtracted},
           createdAt: cache.createdAt,
         },
@@ -529,7 +547,10 @@ export function mergeVibeTransferLibraryItemUpdates(
       updatedAt: Date.now(),
       source: {
         ...(item.source ?? {}),
-        ...(updated.dataUrl ? {dataUrl: updated.dataUrl} : {}),
+        ...(!item.source?.fingerprint &&
+        updated.encodedVibes[0]?.sourceFingerprint
+          ? {fingerprint: updated.encodedVibes[0].sourceFingerprint}
+          : {}),
       },
       encodings,
     };
@@ -544,14 +565,18 @@ export async function generateNovelAiVibeTransferImage(
   signal?: AbortSignal
 ): Promise<string> {
   const model = context.extensionSettings?.sd?.model;
-  if (isNovelAiV5Model(model)) {
+  if (String(model).startsWith('nai-diffusion-5-')) {
     throw new AutoIllustratorError(
       'image-vibe-model-unsupported',
       'NovelAI V5 does not support Vibe Transfer'
     );
   }
 
-  const payload = buildNovelAiAdvancedPayload(prompt, context, config);
+  const payload = buildNovelAiAdvancedPayload(
+    prompt,
+    context,
+    JSON.parse(JSON.stringify(config))
+  );
 
   const hasUsableReference =
     payload.reference_image_multiple.some(value => value.length > 0) ||
@@ -566,50 +591,102 @@ export async function generateNovelAiVibeTransferImage(
     );
   }
 
-  logger.debug('Calling NovelAI advanced Vibe Transfer route');
-
-  const response = await fetch(VIBE_TRANSFER.ADVANCED_ROUTE, {
-    method: 'POST',
-    headers: await getInternalRequestHeaders(),
-    signal,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const detail = await response.text();
-    const code =
-      response.status === 404
-        ? 'image-advanced-backend-unavailable'
-        : 'image-request-failed';
-    throw new AutoIllustratorError(
-      code,
-      'NovelAI advanced image generation failed',
-      detail || String(response.status)
-    );
+  const connection = getNovelAiConnection(context);
+  const references: string[] = [];
+  const modern = payload.model.includes('nai-diffusion-4');
+  for (
+    let index = 0;
+    index < payload.reference_image_multiple.length;
+    index++
+  ) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    let encoded = modern
+      ? payload.reference_encoded_vibe_multiple[index]
+      : null;
+    if (!encoded) {
+      const hash = payload.reference_source_hash_multiple[index];
+      const source =
+        payload.reference_image_multiple[index] ||
+        (hash
+          ? normalizeBase64Image(
+              await fetchVibeSourceDataUrl(
+                hash,
+                payload.reference_objects[index]?.sourcePath
+              )
+            )
+          : null);
+      if (!source)
+        throw new AutoIllustratorError(
+          'image-empty-response',
+          'Vibe source is unavailable'
+        );
+      if (modern) {
+        const bytes = await requestNovelAi(
+          connection,
+          'encode-vibe',
+          {
+            image: source,
+            model: payload.model,
+            information_extracted:
+              payload.reference_information_extracted_multiple[index],
+          },
+          signal
+        );
+        encoded = bytesToBase64(bytes);
+        const reference = payload.reference_objects[index];
+        const fingerprint =
+          payload.reference_source_fingerprint_multiple[index] ||
+          fingerprintString(source);
+        const cache = {
+          model: payload.model,
+          informationExtracted:
+            payload.reference_information_extracted_multiple[index],
+          sourceFingerprint: fingerprint,
+          encoded,
+          createdAt: Date.now(),
+        };
+        // Persist each paid encoding even if a subsequent encoding/generation fails.
+        onReferencesUpdated?.([
+          {
+            ...reference,
+            encodedVibes: [
+              cache,
+              ...(reference.encodedVibes ?? []).filter(
+                old =>
+                  old.model !== cache.model ||
+                  old.informationExtracted !== cache.informationExtracted ||
+                  old.sourceFingerprint !== cache.sourceFingerprint
+              ),
+            ].slice(0, VIBE_TRANSFER.MAX_ENCODED_CACHE_PER_REFERENCE),
+          },
+        ]);
+      } else encoded = source;
+    }
+    references.push(encoded);
   }
+  let image = await generateNovelAi(
+    connection,
+    buildNovelAiRequestBody(payload, references),
+    signal
+  );
+  image = await upscaleNovelAi(connection, image, payload, signal);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  return saveBase64AsFile(image.data, context, image.format);
+}
 
-  let result: NovelAiAdvancedResponse;
-  try {
-    result = (await response.json()) as NovelAiAdvancedResponse;
-  } catch (error) {
-    throw new AutoIllustratorError(
-      'image-request-failed',
-      'NovelAI advanced route returned invalid JSON',
-      extractErrorMessage(error)
-    );
-  }
-
-  const data = result.data ?? result.image;
-  if (!data) {
-    throw new AutoIllustratorError(
-      'image-empty-response',
-      'NovelAI advanced route returned no image'
-    );
-  }
-
-  if (Array.isArray(result.updatedReferences)) {
-    onReferencesUpdated?.(result.updatedReferences);
-  }
-
-  return saveBase64AsFile(data, context, result.format || 'png');
+export async function generateNovelAiDirectImage(
+  prompt: string,
+  context: SillyTavernContext,
+  signal?: AbortSignal
+): Promise<string> {
+  const connection = getNovelAiConnection(context);
+  const payload = buildNovelAiBasePayload(prompt, context);
+  let image = await generateNovelAi(
+    connection,
+    buildNovelAiRequestBody(payload),
+    signal
+  );
+  image = await upscaleNovelAi(connection, image, payload, signal);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  return saveBase64AsFile(image.data, context, image.format);
 }

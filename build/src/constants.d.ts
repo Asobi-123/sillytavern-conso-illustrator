@@ -15,7 +15,7 @@ export declare const EXTENSION_NAME = "auto_illustrator_conso";
 /**
  * Extension version (single source of truth)
  */
-export declare const EXTENSION_VERSION = "1.17.0";
+export declare const EXTENSION_VERSION = "1.18.0";
 /**
  * GitHub repository for update checks
  */
@@ -235,30 +235,6 @@ export declare const TAG_CATALOG_PAGE_SIZE: {
     readonly OPTIONS: readonly [200, 500, 1000, 2000, 0];
 };
 /**
- * Companion server plugin fingerprint.
- * Bump VERSION whenever server-plugin/auto-illustrator-nai-advanced changes.
- */
-export declare const SERVER_PLUGIN: {
-    readonly ID: "auto-illustrator-nai-advanced";
-    readonly VERSION: "2026-09-06-nai-presets-v1";
-    readonly STATUS_ROUTE: "/api/plugins/auto-illustrator-nai-advanced/status";
-};
-/**
- * Backend routes for the content-addressed Vibe source image store. Source
- * images live on disk under the user's data directory, keyed by content hash,
- * instead of inline base64 in settings.json.
- */
-export declare const VIBE_SOURCE_ROUTES: {
-    /** POST { images: string[] } -> { hashes: string[] } */
-    readonly STORE: "/api/plugins/auto-illustrator-nai-advanced/vibe-source";
-    /** GET :hash -> raw image bytes */
-    readonly FETCH_BASE: "/api/plugins/auto-illustrator-nai-advanced/vibe-source";
-    /** POST { hashes: string[] } -> { present: string[] } */
-    readonly CHECK: "/api/plugins/auto-illustrator-nai-advanced/vibe-source/check";
-    /** POST { keep: string[] } -> { removed, remaining } */
-    readonly PRUNE: "/api/plugins/auto-illustrator-nai-advanced/vibe-source/prune";
-};
-/**
  * NovelAI Vibe Transfer configuration.
  */
 export declare const VIBE_TRANSFER: {
@@ -280,8 +256,6 @@ export declare const VIBE_TRANSFER: {
     readonly THUMBNAIL_MAX_SIZE: 256;
     readonly THUMBNAIL_MIME_TYPE: "image/jpeg";
     readonly THUMBNAIL_QUALITY: 0.7;
-    readonly ADVANCED_ROUTE: "/api/plugins/auto-illustrator-nai-advanced/generate-image";
-    readonly STATUS_ROUTE: "/api/plugins/auto-illustrator-nai-advanced/status";
 };
 /**
  * NovelAI Inpainting configuration.
@@ -309,7 +283,6 @@ export declare const NAI_IMAGE_EDIT: {
     readonly MIN_ZOOM_PERCENT: 25;
     readonly MAX_ZOOM_PERCENT: 300;
     readonly ZOOM_STEP_PERCENT: 25;
-    readonly INPAINT_ROUTE: "/api/plugins/auto-illustrator-nai-advanced/generate-inpaint-image";
 };
 /**
  * Default settings for the extension
@@ -476,8 +449,6 @@ export declare const UI_ELEMENT_IDS: {
     readonly UPDATE_NOTICE_LIST: "auto_illustrator_conso_update_notice_list";
     readonly UPDATE_NOTICE_MORE: "auto_illustrator_conso_update_notice_more";
     readonly UPDATE_NOTICE_LINK: "auto_illustrator_conso_update_notice_link";
-    readonly SERVER_PLUGIN_STATUS: "auto_illustrator_conso_server_plugin_status";
-    readonly SERVER_PLUGIN_INSTALL_HELP: "auto_illustrator_conso_server_plugin_install_help";
     readonly TUTORIAL_LINK: "auto_illustrator_conso_tutorial_link";
     readonly CHARACTER_FIXED_TAGS_LIST: "auto_illustrator_conso_character_fixed_tags_list";
     readonly CHARACTER_TAG_SEARCH: "auto_illustrator_conso_character_tag_search";

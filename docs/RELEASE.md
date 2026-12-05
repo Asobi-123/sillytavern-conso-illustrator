@@ -71,15 +71,12 @@ export const EXTENSION_VERSION = '1.3.0';
 
 **Note:** These files should already be updated. Verify they match the release version.
 
-### Companion Backend Compatibility
+### Frontend-only NAI Update Compatibility
 
-When files under `server-plugin/auto-illustrator-nai-advanced/` change:
-
-- Update the fingerprint in both `src/constants.ts` and the backend plugin entry point.
-- Confirm the information panel reports a mismatch against the previous backend and names both installed and required fingerprints.
-- State which advanced features require the new backend in `CHANGELOG.md`. Do not imply that normal `/sd` generation requires it.
-- Run the backend syntax checks and backend tests, then rebuild the frontend so the expected fingerprint ships in `dist/index.js`.
-- Replace the backend folder in the test SillyTavern instance and restart SillyTavern; a browser refresh alone does not reload server plugins.
+- Ship a rebuilt `dist/index.js` with aligned runtime/package/manifest versions. The SillyTavern updater pulls the extension repository; it never updates a separately installed server plugin.
+- Test old settings and hash-only Vibe files with the companion absent, as well as when an old installed copy remains.
+- Keep ordinary `/sd` as the default and preserve all user files/encodings. Document the one-time direct Key setup.
+- Do not delete an installed plugin, user source directory or global Server Plugin configuration during an extension update.
 
 ### 2. Consolidate CHANGELOG.md
 
@@ -249,8 +246,6 @@ npm run lint
 npm run build
 # Expected: Successful build, note bundle size
 
-# Server plugin syntax check, when companion backend changed or is release-critical
-node --check server-plugin/auto-illustrator-nai-advanced/index.mjs
 
 # Redline scan for panel theme/button regressions and private/community preset references.
 # Keep the forbidden terms out of committed documentation so the scan does not match this guide itself.
@@ -519,7 +514,6 @@ Copy this checklist for each release:
 ### Quality
 - [ ] `npm test` passes (XXX tests)
 - [ ] `npm run lint` clean
-- [ ] `node --check server-plugin/auto-illustrator-nai-advanced/index.mjs` passes when backend is included
 - [ ] `npm run build` succeeds (XXX KB bundle)
 - [ ] Redline scans return no forbidden theme variables, vertical button rules, or private preset references
 

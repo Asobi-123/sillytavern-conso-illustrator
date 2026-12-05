@@ -45,7 +45,6 @@ import {
   EXTENSION_VERSION,
   GITHUB_REPO,
   VIBE_TRANSFER,
-  SERVER_PLUGIN,
 } from './constants';
 import type {
   GenerationStylePreset,
@@ -120,20 +119,22 @@ import {listAvailableStyleNames} from './services/sd_style_randomizer';
 import {
   createVibeSourceDataUrl,
   createVibeThumbnailDataUrl,
+  getVibeInlineSource,
 } from './services/vibe_source_image';
 import {
   fetchVibeSourceDataUrl,
   getVibeSourceUrl,
 } from './services/vibe_source_client';
 import {
-  migrateVibeLibraryItemsToBackend,
-  migrateVibeSourcesToBackend,
+  migrateVibeLibraryItemsToFiles,
+  migrateVibeSourcesToFiles,
   needsVibeSourceMigration,
 } from './services/vibe_source_migration';
 import {VIBE_CACHE_UPDATED_EVENT} from './services/vibe_cache_events';
 import {htmlEncode} from './utils/dom_utils';
 import {clamp01, readSdSettings, readString} from './services/novelai_common';
 import {initializeNovelAiV5ModelCompatibility} from './services/novelai_models';
+import {renderNovelAiConnections} from './novelai_connection_ui';
 import {
   listNovelAiQualityPresets,
   listNovelAiUcPresets,
@@ -759,12 +760,12 @@ function renderVibeTransferReferenceList(): void {
     .map(ref => {
       const id = htmlEncode(ref.id);
       const name = htmlEncode(ref.name);
-      // After migration `dataUrl` is empty and the bytes live on the backend
-      // keyed by `sourceHash`; fall back to the backend route in that case.
+      // After migration `dataUrl` is empty and the bytes live in user files
+      // keyed by `sourceHash`; use the native user-file URL in that case.
       const previewSrc = ref.dataUrl
         ? ref.dataUrl
         : ref.sourceHash
-          ? getVibeSourceUrl(ref.sourceHash)
+          ? getVibeSourceUrl(ref.sourceHash, ref.sourcePath, ref.sourceMimeType)
           : '';
       const dataUrl = htmlEncode(previewSrc);
       const tags = Array.isArray(ref.tags) ? ref.tags : [];
@@ -980,30 +981,33 @@ function getVibeItemCacheDetails(item: {
 
 /**
  * True when a vibe entry still has a usable source image — either inline base64
- * (pre-migration) or a backend content hash (post-migration). Used for status
+ * (pre-migration) or a user-file content hash (post-migration). Used for status
  * labels, encode-cache decisions and thumbnail rendering.
  */
 function vibeItemHasSource(item: {
-  source?: {dataUrl?: string; hash?: string};
+  source?: {dataUrl?: string; hash?: string; path?: string};
   previewImage?: string;
+  encodings?: object;
 }): boolean {
   return Boolean(
-    item.source?.dataUrl || item.previewImage || item.source?.hash
+    getVibeInlineSource(item) || item.source?.hash || item.source?.path
   );
 }
 
 /**
  * Resolves the thumbnail URL for a vibe entry: inline base64 when still present,
- * otherwise the backend route for the stored source hash. Returns '' when the
+ * otherwise the native user-file URL for the stored source hash. Returns '' when the
  * entry has no source image at all (encoding-only).
  */
 function getVibeItemPreviewSrc(item: {
-  source?: {dataUrl?: string; hash?: string};
+  source?: {dataUrl?: string; hash?: string; path?: string; mimeType?: string};
   previewImage?: string;
 }): string {
   const inline = item.previewImage || item.source?.dataUrl || '';
   if (inline) return inline;
-  return item.source?.hash ? getVibeSourceUrl(item.source.hash) : '';
+  return item.source?.hash
+    ? getVibeSourceUrl(item.source.hash, item.source.path, item.source.mimeType)
+    : '';
 }
 
 function getVibeItemStatusLabel(item: {
@@ -1404,14 +1408,14 @@ async function handleVibeTransferFileSelection(
   saveSettings(settings, context);
   updateUI();
 
-  // Move the freshly added inline base64 to the backend store right away, so a
+  // Move the freshly added inline base64 to core user-file storage right away, so a
   // newly added reference never lingers as multi-megabyte base64 in settings.
-  // Reuses the same migration path (deduped, graceful when the plugin is old).
-  void migrateVibeSourcesToBackend(settings, context)
+  // Reuses the migration path and retains inline data if file storage fails.
+  void migrateVibeSourcesToFiles(settings, context)
     .then(result => {
-      if (result.migrated > 0) {
-        updateUI();
-      }
+      if (result.migrated > 0) updateUI();
+      if (result.skipped)
+        updateVibeTransferStatusText(t('nai.migrationPending'));
     })
     .catch(error => {
       logger.warn('Vibe source migration after add failed:', error);
@@ -1547,7 +1551,7 @@ async function handleVibeBundleImport(file: File): Promise<void> {
     namingBase
   );
   const sourceMigration =
-    await migrateVibeLibraryItemsToBackend(namedImportedItems);
+    await migrateVibeLibraryItemsToFiles(namedImportedItems);
   settings.vibeTransferLibraryItems = [
     ...existingItems,
     ...sourceMigration.items,
@@ -1657,7 +1661,10 @@ async function hydrateVibeSourcesForExport(
 
       if (!sourceDataUrl && item.source?.hash) {
         try {
-          sourceDataUrl = await fetchVibeSourceDataUrl(item.source.hash);
+          sourceDataUrl = await fetchVibeSourceDataUrl(
+            item.source.hash,
+            item.source.path
+          );
         } catch (error) {
           logger.warn(
             `Failed to load Vibe source for export: ${item.id}`,
@@ -1976,73 +1983,6 @@ function updateVibeItemGenerationParameter(
     renderVibeTransferManagerList();
   }
   return clamped;
-}
-
-function showServerPluginInstallHelpDialog(): void {
-  $('#auto_illustrator_server_plugin_install_help_dialog').remove();
-  $('.auto-illustrator-server-plugin-install-help-backdrop').remove();
-
-  const backdrop = $('<div>')
-    .addClass('auto-illustrator-dialog-backdrop')
-    .addClass('auto-illustrator-server-plugin-install-help-backdrop');
-  const dialog = $('<div>')
-    .attr('id', 'auto_illustrator_server_plugin_install_help_dialog')
-    .addClass('auto-illustrator-dialog')
-    .addClass('auto-illustrator-server-plugin-install-help-dialog');
-
-  dialog.append($('<h3>').text(t('settings.serverPluginInstallHelpTitle')));
-  dialog.append($('<p>').text(t('settings.serverPluginInstallHelpIntro')));
-
-  const steps = $('<ol>').addClass(
-    'auto-illustrator-server-plugin-install-steps'
-  );
-  [
-    t('settings.serverPluginInstallHelpStepCopy'),
-    t('settings.serverPluginInstallHelpStepConfig'),
-    t('settings.serverPluginInstallHelpStepToken'),
-    t('settings.serverPluginInstallHelpStepRestart'),
-    t('settings.serverPluginInstallHelpStepRefresh'),
-  ].forEach(step => {
-    steps.append($('<li>').text(step));
-  });
-  dialog.append(steps);
-
-  const pre = $('<pre>')
-    .addClass('auto-illustrator-server-plugin-install-snippet')
-    .text(
-      [
-        t('settings.serverPluginInstallHelpCopyFrom'),
-        'server-plugin/auto-illustrator-nai-advanced',
-        '',
-        t('settings.serverPluginInstallHelpCopyTo'),
-        'SillyTavern/plugins/auto-illustrator-nai-advanced',
-        '',
-        t('settings.serverPluginInstallHelpConfigExample'),
-        'enableServerPlugins: true',
-      ].join('\n')
-    );
-  dialog.append(pre);
-  dialog.append(
-    $('<p>').text(t('settings.serverPluginInstallHelpRestartNote'))
-  );
-
-  const buttons = $('<div>').addClass('auto-illustrator-dialog-buttons');
-  const closeBtn = $('<button>')
-    .text(t('modal.close'))
-    .addClass('menu_button')
-    .on('click', () => {
-      backdrop.remove();
-      dialog.remove();
-    });
-  buttons.append(closeBtn);
-  dialog.append(buttons);
-
-  backdrop.on('click', () => {
-    backdrop.remove();
-    dialog.remove();
-  });
-
-  $('body').append(backdrop).append(dialog);
 }
 
 function deleteSelectedVibeTransferItems(): void {
@@ -2608,6 +2548,11 @@ function handleNovelAiPresetChange(): void {
 }
 
 function updateUI(): void {
+  renderNovelAiConnections(
+    settings,
+    () => saveSettings(settings, context),
+    context
+  );
   const enabledCheckbox = document.getElementById(
     UI_ELEMENT_IDS.ENABLED
   ) as HTMLInputElement;
@@ -3923,7 +3868,7 @@ function handleSettingsChange(): void {
     }
   }
 
-  logger.info('设置已更新:', settings);
+  logger.info('Settings updated');
 }
 
 /**
@@ -5266,81 +5211,6 @@ async function checkForUpdates(): Promise<void> {
   }
 }
 
-function setServerPluginStatus(
-  statusEl: HTMLElement,
-  state: 'checking' | 'synced' | 'warning' | 'unavailable',
-  text: string
-): void {
-  statusEl.classList.remove(
-    'is-checking',
-    'is-synced',
-    'is-warning',
-    'is-unavailable'
-  );
-  statusEl.classList.add(`is-${state}`);
-  statusEl.textContent = text;
-}
-
-/**
- * Checks whether the companion server plugin matches the frontend bundle.
- */
-async function checkServerPluginStatus(): Promise<void> {
-  const statusEl = document.getElementById(UI_ELEMENT_IDS.SERVER_PLUGIN_STATUS);
-  if (!statusEl) return;
-
-  setServerPluginStatus(statusEl, 'checking', t('serverPlugin.checking'));
-
-  try {
-    const response = await fetch(SERVER_PLUGIN.STATUS_ROUTE, {
-      signal: AbortSignal.timeout(8000),
-    });
-
-    if (!response.ok) {
-      setServerPluginStatus(
-        statusEl,
-        'unavailable',
-        t('serverPlugin.unavailable')
-      );
-      return;
-    }
-
-    const data = (await response.json()) as {
-      ok?: boolean;
-      plugin?: string;
-      version?: string;
-    };
-
-    if (!data.ok || data.plugin !== SERVER_PLUGIN.ID) {
-      setServerPluginStatus(
-        statusEl,
-        'unavailable',
-        t('serverPlugin.unavailable')
-      );
-      return;
-    }
-
-    if (data.version !== SERVER_PLUGIN.VERSION) {
-      setServerPluginStatus(
-        statusEl,
-        'warning',
-        t('serverPlugin.updateRequired', {
-          installed: data.version || t('serverPlugin.versionUnknown'),
-          required: SERVER_PLUGIN.VERSION,
-        })
-      );
-      return;
-    }
-
-    setServerPluginStatus(statusEl, 'synced', t('serverPlugin.synced'));
-  } catch {
-    setServerPluginStatus(
-      statusEl,
-      'unavailable',
-      t('serverPlugin.unavailable')
-    );
-  }
-}
-
 /**
  * Cancels all active streaming sessions
  * Used when chat is cleared or reset
@@ -5667,17 +5537,15 @@ function initialize(): void {
 
   // Load settings
   settings = loadSettings(context);
-  logger.info('Loaded settings:', settings);
+  logger.info('Settings loaded');
 
-  // Move inline Vibe source base64 out of settings.json into the backend
-  // content-addressed store, in the background. Non-blocking: startup never
-  // waits on this, and it no-ops when the server plugin is too old.
+  // Preserve old source files and migrate through core APIs without blocking startup.
   if (needsVibeSourceMigration(settings)) {
-    void migrateVibeSourcesToBackend(settings, context)
+    void migrateVibeSourcesToFiles(settings, context)
       .then(result => {
-        if (result.migrated > 0) {
-          updateUI();
-        }
+        if (result.migrated > 0) updateUI();
+        if (result.skipped)
+          updateVibeTransferStatusText(t('nai.migrationPending'));
       })
       .catch(error => {
         logger.warn('Vibe source migration failed:', error);
@@ -6110,14 +5978,6 @@ function initialize(): void {
     vibeManagerOpenButton?.addEventListener('click', () => {
       openFloatingPanel('vibe');
     });
-
-    const serverPluginInstallHelpButton = document.getElementById(
-      UI_ELEMENT_IDS.SERVER_PLUGIN_INSTALL_HELP
-    );
-    serverPluginInstallHelpButton?.addEventListener(
-      'click',
-      showServerPluginInstallHelpDialog
-    );
 
     const vibeManagerEditModeButton = document.getElementById(
       UI_ELEMENT_IDS.VIBE_TRANSFER_MANAGER_EDIT_MODE
@@ -6589,9 +6449,6 @@ function initialize(): void {
     // Check for updates (non-blocking)
     checkForUpdates().catch(error => {
       logger.debug('Update check failed:', error);
-    });
-    checkServerPluginStatus().catch(error => {
-      logger.debug('Server plugin status check failed:', error);
     });
 
     // Register world info event listeners and initialize panel (non-blocking)

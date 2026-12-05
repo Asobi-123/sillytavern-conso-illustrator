@@ -31,7 +31,7 @@ export const EXTENSION_NAME = 'auto_illustrator_conso';
 /**
  * Extension version (single source of truth)
  */
-export const EXTENSION_VERSION = '1.17.0';
+export const EXTENSION_VERSION = '1.18.0';
 
 /**
  * GitHub repository for update checks
@@ -312,32 +312,6 @@ export const TAG_CATALOG_PAGE_SIZE = {
 } as const;
 
 /**
- * Companion server plugin fingerprint.
- * Bump VERSION whenever server-plugin/auto-illustrator-nai-advanced changes.
- */
-export const SERVER_PLUGIN = {
-  ID: 'auto-illustrator-nai-advanced',
-  VERSION: '2026-09-06-nai-presets-v1',
-  STATUS_ROUTE: '/api/plugins/auto-illustrator-nai-advanced/status',
-} as const;
-
-/**
- * Backend routes for the content-addressed Vibe source image store. Source
- * images live on disk under the user's data directory, keyed by content hash,
- * instead of inline base64 in settings.json.
- */
-export const VIBE_SOURCE_ROUTES = {
-  /** POST { images: string[] } -> { hashes: string[] } */
-  STORE: '/api/plugins/auto-illustrator-nai-advanced/vibe-source',
-  /** GET :hash -> raw image bytes */
-  FETCH_BASE: '/api/plugins/auto-illustrator-nai-advanced/vibe-source',
-  /** POST { hashes: string[] } -> { present: string[] } */
-  CHECK: '/api/plugins/auto-illustrator-nai-advanced/vibe-source/check',
-  /** POST { keep: string[] } -> { removed, remaining } */
-  PRUNE: '/api/plugins/auto-illustrator-nai-advanced/vibe-source/prune',
-} as const;
-
-/**
  * NovelAI Vibe Transfer configuration.
  */
 export const VIBE_TRANSFER = {
@@ -359,8 +333,6 @@ export const VIBE_TRANSFER = {
   THUMBNAIL_MAX_SIZE: 256,
   THUMBNAIL_MIME_TYPE: 'image/jpeg',
   THUMBNAIL_QUALITY: 0.7,
-  ADVANCED_ROUTE: '/api/plugins/auto-illustrator-nai-advanced/generate-image',
-  STATUS_ROUTE: SERVER_PLUGIN.STATUS_ROUTE,
 } as const;
 
 /**
@@ -389,8 +361,6 @@ export const NAI_IMAGE_EDIT = {
   MIN_ZOOM_PERCENT: 25,
   MAX_ZOOM_PERCENT: 300,
   ZOOM_STEP_PERCENT: 25,
-  INPAINT_ROUTE:
-    '/api/plugins/auto-illustrator-nai-advanced/generate-inpaint-image',
 } as const;
 
 /**
@@ -585,9 +555,6 @@ export const UI_ELEMENT_IDS = {
   UPDATE_NOTICE_LIST: 'auto_illustrator_conso_update_notice_list',
   UPDATE_NOTICE_MORE: 'auto_illustrator_conso_update_notice_more',
   UPDATE_NOTICE_LINK: 'auto_illustrator_conso_update_notice_link',
-  SERVER_PLUGIN_STATUS: 'auto_illustrator_conso_server_plugin_status',
-  SERVER_PLUGIN_INSTALL_HELP:
-    'auto_illustrator_conso_server_plugin_install_help',
   TUTORIAL_LINK: 'auto_illustrator_conso_tutorial_link',
   CHARACTER_FIXED_TAGS_LIST: 'auto_illustrator_conso_character_fixed_tags_list',
   CHARACTER_TAG_SEARCH: 'auto_illustrator_conso_character_tag_search',

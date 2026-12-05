@@ -1,4 +1,14 @@
+import {EXTENSION_NAME} from '../constants';
+
 export const NOVELAI_SOURCE = 'novel';
+
+export function isNovelAiTextModel(value: string): boolean {
+  return (
+    /^nai-diffusion(?:-[a-z0-9-]+)?$/i.test(value) &&
+    value.length < 128 &&
+    !value.includes('inpainting')
+  );
+}
 
 export const NOVELAI_MODELS = {
   V5_CURATED: 'nai-diffusion-5-curated',
@@ -39,7 +49,7 @@ export const NOVELAI_V5_CAPABILITIES: readonly NovelAiModelCapability[] = [
     id: NOVELAI_MODELS.V5_CURATED,
     label: 'NAI Diffusion Anime V5 (Curated)',
     supportsVibeTransfer: false,
-    inpaintingModel: 'nai-diffusion-4-5-curated-inpainting',
+    inpaintingModel: 'nai-diffusion-5-curated-inpainting',
     recommended: V5_RECOMMENDED_SETTINGS,
   },
   {
@@ -52,6 +62,7 @@ export const NOVELAI_V5_CAPABILITIES: readonly NovelAiModelCapability[] = [
 ];
 
 const COMPATIBILITY_OPTION_ATTRIBUTE = 'data-auto-illustrator-nai-v5';
+const RELAY_OPTION_ATTRIBUTE = 'data-auto-illustrator-nai-relay-model';
 const NOVELAI_UPSCALE_RATIOS = new Set([1, 2, 4]);
 
 export interface NovelAiSettingsNormalizationResult {
@@ -116,7 +127,9 @@ export function reconcileNovelAiV5ModelOptions(
   const sd = getSdSettings(context);
   if (sd.source !== NOVELAI_SOURCE) {
     select
-      .querySelectorAll(`option[${COMPATIBILITY_OPTION_ATTRIBUTE}]`)
+      .querySelectorAll(
+        `option[${COMPATIBILITY_OPTION_ATTRIBUTE}], option[${RELAY_OPTION_ATTRIBUTE}]`
+      )
       .forEach(option => option.remove());
     return;
   }
@@ -150,6 +163,28 @@ export function reconcileNovelAiV5ModelOptions(
 
   if (isNovelAiV5Model(selectedModel)) {
     select.value = selectedModel;
+  }
+  const settings = context.extensionSettings?.[EXTENSION_NAME] as
+    | AutoIllustratorSettings
+    | undefined;
+  const connection = settings?.novelAiConnections?.find(
+    item => item.id === settings.novelAiConnectionId
+  );
+  for (const model of connection?.models ?? []) {
+    if (!isNovelAiTextModel(model)) continue;
+    const matches = Array.from(select.options).filter(
+      option => option.value === model
+    );
+    if (matches.some(option => !option.hasAttribute(RELAY_OPTION_ATTRIBUTE))) {
+      matches
+        .filter(option => option.hasAttribute(RELAY_OPTION_ATTRIBUTE))
+        .forEach(option => option.remove());
+    } else if (matches.length === 0) {
+      const option = new Option(model, model);
+      option.setAttribute(RELAY_OPTION_ATTRIBUTE, '');
+      select.add(option);
+    }
+    if (selectedModel === model) select.value = model;
   }
 }
 

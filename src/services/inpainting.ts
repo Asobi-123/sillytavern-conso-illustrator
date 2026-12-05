@@ -1,7 +1,8 @@
 import {NAI_IMAGE_EDIT} from '../constants';
-import {createLogger} from '../logger';
-import {getInternalRequestHeaders} from '../utils/api';
-import {AutoIllustratorError, extractErrorMessage} from '../utils/error_utils';
+import {AutoIllustratorError} from '../utils/error_utils';
+import {getNovelAiConnection} from './novelai_connections';
+import {generateNovelAi} from './novelai_client';
+import {buildNovelAiRequestBody} from './novelai_request';
 import {
   buildNovelAiBasePayload,
   combinePrefixes,
@@ -10,8 +11,6 @@ import {
   type NovelAiImageRouteResponse,
   saveBase64AsFile,
 } from './novelai_common';
-
-const logger = createLogger('Inpainting');
 
 export interface NovelAiInpaintPayload extends NovelAiBasePayload {
   image: string;
@@ -34,24 +33,6 @@ export interface InpaintGenerationInput {
 export interface InpaintGenerationResponse {
   data: string;
   format: string;
-}
-
-async function readErrorResponse(response: Response): Promise<string> {
-  const text = await response.text();
-  if (!text) {
-    return String(response.status);
-  }
-
-  try {
-    const data = JSON.parse(text) as {error?: unknown};
-    if (typeof data.error === 'string' && data.error.trim()) {
-      return data.error;
-    }
-  } catch {
-    // Fall back to raw response text below.
-  }
-
-  return text;
 }
 
 function clampStrength(value: number): number {
@@ -123,39 +104,12 @@ async function requestNovelAiInpaintImage(
 ): Promise<NovelAiImageRouteResponse> {
   const payload = buildNovelAiInpaintPayload(input, context);
 
-  logger.debug('Calling NovelAI inpaint route');
-  const response = await fetch(NAI_IMAGE_EDIT.INPAINT_ROUTE, {
-    method: 'POST',
-    headers: await getInternalRequestHeaders(),
-    signal,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const detail = await readErrorResponse(response);
-    const code =
-      response.status === 404
-        ? 'image-advanced-backend-unavailable'
-        : 'image-request-failed';
-    throw new AutoIllustratorError(
-      code,
-      'NovelAI inpaint generation failed',
-      detail || String(response.status)
-    );
-  }
-
-  let result: NovelAiImageRouteResponse;
-  try {
-    result = (await response.json()) as NovelAiImageRouteResponse;
-  } catch (error) {
-    throw new AutoIllustratorError(
-      'image-request-failed',
-      'NovelAI inpaint route returned invalid JSON',
-      extractErrorMessage(error)
-    );
-  }
-
-  return result;
+  const connection = getNovelAiConnection(context);
+  return generateNovelAi(
+    connection,
+    buildNovelAiRequestBody(payload, [], true),
+    signal
+  );
 }
 
 export async function generateNovelAiInpaintBase64(
@@ -185,5 +139,6 @@ export async function generateNovelAiInpaintImage(
 ): Promise<string> {
   const result = await generateNovelAiInpaintBase64(input, context, signal);
 
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   return saveBase64AsFile(result.data, context, result.format);
 }

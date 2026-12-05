@@ -77,8 +77,10 @@ describe('independent_prompt_retry', () => {
     expect(document.querySelector('.auto-illustrator-prompt-retry')).toBeNull();
   });
 
-  it('should invoke retry callback once and remove the button afterwards', async () => {
-    const retryCallback = vi.fn().mockResolvedValue(undefined);
+  it('removes the button only after prompts have actually been inserted', async () => {
+    const retryCallback = vi.fn(async () => {
+      context.chat![0].mes += ' <!--img-prompt="test prompt"-->';
+    });
     markIndependentPromptRetryAvailable(0);
 
     syncIndependentPromptRetryButtons(context, settings, retryCallback);
@@ -93,6 +95,50 @@ describe('independent_prompt_retry', () => {
     });
 
     expect(hasIndependentPromptRetryState(0)).toBe(false);
+    expect(document.querySelector('.auto-illustrator-prompt-retry')).toBeNull();
+  });
+
+  it('keeps manual retry available after repeated caught failures or empty results', async () => {
+    const retryCallback = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('failed'))
+      .mockResolvedValue(undefined);
+    markIndependentPromptRetryAvailable(0);
+    syncIndependentPromptRetryButtons(context, settings, retryCallback);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const button = document.querySelector<HTMLButtonElement>(
+        '.auto-illustrator-prompt-retry'
+      )!;
+      button.click();
+      await vi.waitFor(() => {
+        expect(retryCallback).toHaveBeenCalledTimes(attempt);
+        expect(button.disabled).toBe(false);
+      });
+      expect(hasIndependentPromptRetryState(0)).toBe(true);
+      expect(button.isConnected).toBe(true);
+    }
+  });
+
+  it('prevents duplicate execution and does not recreate a cleared action after cancellation', async () => {
+    let finish!: () => void;
+    const retryCallback = vi.fn(
+      () =>
+        new Promise<void>(resolve => {
+          finish = resolve;
+        })
+    );
+    markIndependentPromptRetryAvailable(0);
+    syncIndependentPromptRetryButtons(context, settings, retryCallback);
+    const button = document.querySelector<HTMLButtonElement>(
+      '.auto-illustrator-prompt-retry'
+    )!;
+    button.click();
+    button.dispatchEvent(new MouseEvent('click'));
+    expect(retryCallback).toHaveBeenCalledTimes(1);
+    expect(button.disabled).toBe(true);
+    clearIndependentPromptRetryState(0);
+    finish();
+    await Promise.resolve();
     expect(document.querySelector('.auto-illustrator-prompt-retry')).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 {
   "name": "sillytavern-conso-illustrator",
   "type": "module",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "private": true,
   "scripts": {
     "build": "webpack --mode production",
@@ -32,7 +32,9 @@
     "webpack-cli": "^5.1.4"
   },
   "dependencies": {
+    "@noble/hashes": "^1.8.0",
     "bottleneck": "^2.19.5",
+    "fflate": "^0.8.2",
     "loglevel": "^1.9.2"
   }
 }

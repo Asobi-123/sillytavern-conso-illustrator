@@ -51,13 +51,13 @@ git clone https://github.com/Asobi-123/sillytavern-conso-illustrator.git
 - 推荐参数：832x1216、23 步、CFG 7、`k_euler_ancestral`、`karras`
 - Opus 的“避免花费 Anlas”范围：像素总量不超过 1024x1024，且不超过 28 步
 - V5 发布时暂不支持 Vibe Transfer；需要 Vibe 时使用 V4/V4.5
-- V5 Full 局部重绘使用 V5 Full inpainting；V5 Curated 当前临时使用 V4.5 Curated inpainting
+- V5 Full 局部重绘使用 V5 Full inpainting；V5 Curated 使用对应的 V5 Curated inpainting
 
 ### NovelAI Quality Tags 与 UC
 
 打开悬浮面板主控台，在「正则」下方展开「NovelAI 生图增强」。Quality Tags 和 UC Preset 都是追加项：前者追加到正向 prompt，后者追加到负向 prompt，不会覆盖已有内容。选择 `None` 才表示该侧不追加。
 
-独立生图页面顶部也提供快捷选择器，默认跟随主控台；取消跟随后可临时切换，只影响当前独立生图。普通 `/sd` 不需要 companion server plugin；Vibe Transfer 和局部重绘需要同步安装本项目的高级 server plugin。
+独立生图页面顶部也提供快捷选择器，默认跟随主控台；取消跟随后可临时切换，只影响当前独立生图。普通 `/sd` 不需要 companion server plugin；Vibe Transfer 和局部重绘使用主控台配置的 NovelAI 直连连接。
 
 ---
 
@@ -160,16 +160,21 @@ git clone https://github.com/Asobi-123/sillytavern-conso-illustrator.git
 
 ---
 
-## NovelAI 高级后端功能（可选）
+## NovelAI 直连与高级功能
 
-部分 NovelAI 高级功能需要配套后端插件：Vibe Transfer、局部重绘。只安装前端扩展时，普通 `/sd` 生图可以运行，但这些功能不可用。
+无需安装配套 Server Plugin。主控台 **NovelAI 连接** 可填写官方 Key，或新增使用 NAI 原生协议的中转地址和 Key。未启用直连时，Vibe Transfer 与局部重绘使用官方连接；启用后才使用所选连接。第三方站点必须允许浏览器跨域请求，并提供相应的原生接口。
 
-后端插件路径：`server-plugin/auto-illustrator-nai-advanced`。安装后端、启用 `enableServerPlugins`、重启 SillyTavern 后才能使用。只有面板提示后端插件版本过旧，或更新说明明确提到后端插件有变更时，才需要手动覆盖 SillyTavern `plugins/` 里的同名后端插件文件夹。
+中转连接提供 **拉取模型**：默认读取 `/v1/models`，也可填写完整模型列表地址。拉取不会自动切换模型，需手动选择；列表不证明支持 Vibe 或重绘。
 
-- **Vibe Transfer**：给 NovelAI V4/V4.5 生图加入参考图或已编码 Vibe 条件。NovelAI V5 发布时暂不支持 Vibe Transfer。
-- **局部重绘**：在已有图片上绘制遮罩，预览编辑结果后再追加或替换。V5 Full 使用 V5 inpainting；V5 Curated 当前临时使用 V4.5 Curated inpainting。
+普通生图默认仍跟随酒馆 `/sd`；勾选 **启用所选 NAI 连接（普通生图、Vibe、重绘）** 后才让这些功能使用所选连接，其他图像源不受影响。
 
-完整安装和使用见：[NovelAI 高级后端功能](docs/QUICKSTART_CN.md#novelai-高级后端功能可选进阶)。
+更新扩展后刷新页面即可加载新版。旧原图、编码和组合会保留；原图通过酒馆自带文件接口读取和保存。直连需要填写一次 Key，因为酒馆默认不允许浏览器读取已保存的官方 Key。不需要开启密钥暴露、修改 `config.yaml` 或重启酒馆。
+
+旧配套后端不再被调用，已安装的旧副本可暂时保留；不要为卸载它而关闭其他插件需要的 Server Plugins。旧原图目录不要删除。
+
+V4/V4.5 支持 Vibe；V5 Vibe 尚未开放。V5 Full/Curated 局部重绘使用对应的 V5 模型。
+
+使用说明见：[NovelAI 连接与高级功能](docs/QUICKSTART_CN.md#novelai-连接与高级功能)。
 
 ---
 
@@ -195,7 +200,7 @@ git clone https://github.com/Asobi-123/sillytavern-conso-illustrator.git
 | 问题 | 快速解决 |
 |------|----------|
 | 图片不生成 | 先确认 `/sd` 命令能用——插件依赖酒馆的图像生成扩展 |
-| Vibe Transfer 没生效 | 确认已安装 `auto-illustrator-nai-advanced` 到 SillyTavern 的 `plugins/` 目录，`config.yaml` 已启用 `enableServerPlugins: true`，并已重启 SillyTavern |
+| Vibe Transfer 没生效 | 在 NovelAI 连接填写 Key，检查模型和中转的跨域/编码支持；不要删除旧原图 |
 | 图片出现后消失 | 检查浏览器控制台报错；确认图片存储路径存在 |
 | 独立模式失败但不知道该查哪里 | 现在会直接弹出失败原因；若这条聊天消息里还没有 prompt，会出现 **重试生成提示词** 按钮；若提示“主回复为空”，先确认主 API 已切回聊天补全；若提示 API 请求失败/返回为空，再检查独立 LLM 配置 |
 | 角色外貌不对 | 使用 **角色固定 Tag** 锁定每个角色的外貌标签 |
@@ -234,8 +239,8 @@ git clone https://github.com/Asobi-123/sillytavern-conso-illustrator.git
 | Tag 超市 / AI 候选 Tag | - | - | 支持 |
 | 预设适配 | - | - | 支持 |
 | 随机 SD Style | - | - | 支持 |
-| NovelAI Vibe Transfer | - | - | 支持（需 companion server plugin） |
-| NovelAI 局部重绘 | - | - | 支持（需 companion server plugin） |
+| NovelAI Vibe Transfer | - | - | 支持（前端直连） |
+| NovelAI 局部重绘 | - | - | 支持（前端直连） |
 | 独立生图工作台 | - | - | 支持 |
 | 指南预设 | - | - | 支持 |
 | 折叠式设置面板 | - | - | 支持 |

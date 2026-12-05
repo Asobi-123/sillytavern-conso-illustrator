@@ -1,163 +1,205 @@
-/**
- * Client for the backend content-addressed Vibe source image store.
- *
- * Source images (compressed reference thumbnails) used to live inline as base64
- * inside SillyTavern's settings.json, duplicated across
- * `vibeTransferReferenceImages` and `vibeTransferLibraryItems`. That bloated
- * settings.json to tens of megabytes and slowed every settings read/write.
- *
- * These helpers move the raw bytes to disk via the companion server plugin,
- * keyed by content hash, so settings only needs to keep a short hash reference.
- * Every call degrades gracefully: when the server plugin is missing or too old
- * (returns 404), callers keep the inline base64 they already have.
- */
-
-import {VIBE_SOURCE_ROUTES} from '../constants';
-import {createLogger} from '../logger';
+/** Vibe sources use SillyTavern core files; no companion plugin is required. */
+import {sha256} from '@noble/hashes/sha256';
 import {getInternalRequestHeaders} from '../utils/api';
+import {base64ToBytes, bytesToBase64, imageFormat} from './image_binary';
 
-const logger = createLogger('VibeSourceClient');
+const PREFIX = '/user/files/auto-illustrator-vibe-';
+const LEGACY = '/user/files/auto-illustrator-vibe-source/';
+const HASH = /^[a-f0-9]{64}$/;
+const EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bin'];
+const paths = new Map<string, string>();
+const uploads = new Map<string, Promise<string>>();
+const MAX_SOURCE_BYTES = 32 * 1024 * 1024;
 
-/** Thrown-free result marker: backend route is absent (old / uninstalled plugin). */
-export class VibeSourceBackendUnavailableError extends Error {
-  constructor(message = 'Vibe source backend route is unavailable') {
-    super(message);
-    this.name = 'VibeSourceBackendUnavailableError';
-  }
+// Retain this error type for callers that safely keep inline bytes on failure.
+export class VibeSourceBackendUnavailableError extends Error {}
+
+export function sourceContentHash(bytes: Uint8Array): string {
+  return Array.from(sha256(bytes), value =>
+    value.toString(16).padStart(2, '0')
+  ).join('');
 }
 
-function isNotFound(status: number): boolean {
-  return status === 404;
+export function isVibeSourcePath(path: unknown): path is string {
+  return (
+    typeof path === 'string' &&
+    /^\/user\/files\/auto-illustrator-vibe-(?:source\/)?[a-f0-9]{64}\.(?:jpg|jpeg|png|webp|gif|bin)$/.test(
+      path
+    )
+  );
 }
 
-/**
- * Uploads source images (base64 or data URLs) to the backend store and returns
- * their content hashes, one per input, in order.
- *
- * @throws {VibeSourceBackendUnavailableError} when the backend route is missing
- */
-export async function storeVibeSources(images: string[]): Promise<string[]> {
-  if (images.length === 0) return [];
-  const response = await fetch(VIBE_SOURCE_ROUTES.STORE, {
+export function clearVibeSourcePathCache(): void {
+  paths.clear();
+  uploads.clear();
+}
+
+export function getVibeSourceUrl(
+  hash: string,
+  path?: string,
+  mimeType?: string
+): string {
+  if (isVibeSourcePath(path)) return path;
+  if (!HASH.test(hash)) return '';
+  const extension =
+    mimeType === 'image/png'
+      ? 'png'
+      : mimeType === 'image/webp'
+        ? 'webp'
+        : mimeType === 'image/gif'
+          ? 'gif'
+          : 'jpg';
+  return paths.get(hash) ?? `${LEGACY}${hash}.${extension}`;
+}
+
+function candidates(hash: string, path?: string): string[] {
+  if (!HASH.test(hash)) throw new Error('Invalid Vibe source hash');
+  return [
+    ...new Set(
+      [
+        isVibeSourcePath(path) ? path : '',
+        paths.get(hash) ?? '',
+        ...EXTENSIONS.flatMap(extension => [
+          `${PREFIX}${hash}.${extension}`,
+          `${LEGACY}${hash}.${extension}`,
+        ]),
+      ].filter(Boolean)
+    ),
+  ];
+}
+
+export async function resolveVibeSourcePath(
+  hash: string,
+  path?: string
+): Promise<string> {
+  const urls = candidates(hash, path);
+  const response = await fetch('/api/files/verify', {
     method: 'POST',
     headers: await getInternalRequestHeaders(),
-    body: JSON.stringify({images}),
+    body: JSON.stringify({urls}),
   });
-
-  if (isNotFound(response.status)) {
-    throw new VibeSourceBackendUnavailableError();
-  }
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(
-      `Vibe source store failed: ${response.status} ${detail || ''}`.trim()
-    );
-  }
-
-  const data = (await response.json()) as {hashes?: unknown};
-  if (
-    !Array.isArray(data.hashes) ||
-    !data.hashes.every((hash): hash is string => typeof hash === 'string')
-  ) {
-    throw new Error('Vibe source store returned an invalid response');
-  }
-  return data.hashes;
+  if (!response.ok)
+    throw new Error(`Vibe file verification failed: ${response.status}`);
+  const verified = (await response.json()) as Record<string, boolean>;
+  const found = urls.find(url => verified[url] === true);
+  if (!found) throw new Error('Vibe source image is unavailable');
+  paths.set(hash, found);
+  return found;
 }
 
-/**
- * Uploads a single source image and returns its content hash.
- * @throws {VibeSourceBackendUnavailableError} when the backend route is missing
- */
-export async function storeVibeSource(image: string): Promise<string> {
-  const [hash] = await storeVibeSources([image]);
-  if (typeof hash !== 'string' || hash.length === 0) {
-    throw new Error('Vibe source store returned no hash');
+export async function fetchVibeSourceDataUrl(
+  hash: string,
+  path?: string
+): Promise<string> {
+  const url = isVibeSourcePath(path)
+    ? path
+    : paths.get(hash) ?? (await resolveVibeSourcePath(hash));
+  const response = await fetch(url, {
+    headers: await getInternalRequestHeaders(),
+  });
+  if (!response.ok)
+    throw new Error(`Vibe source fetch failed: ${response.status}`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (!bytes.length || bytes.length > MAX_SOURCE_BYTES)
+    throw new Error('Invalid Vibe source image size');
+  const format = imageFormat(bytes);
+  const mime =
+    format === 'jpg'
+      ? 'image/jpeg'
+      : format
+        ? `image/${format}`
+        : response.headers.get('Content-Type');
+  if (!mime?.startsWith('image/'))
+    throw new Error('Vibe source is not an image');
+  paths.set(hash, url);
+  return `data:${mime};base64,${bytesToBase64(bytes)}`;
+}
+
+async function uploadSource(hash: string, bytes: Uint8Array): Promise<string> {
+  const format = imageFormat(bytes);
+  if (!format) throw new Error('Unsupported Vibe source image');
+  const extension = format === 'jpg' ? 'jpg' : format;
+  const path = `${PREFIX}${hash}.${extension}`;
+  const verify = await fetch('/api/files/verify', {
+    method: 'POST',
+    headers: await getInternalRequestHeaders(),
+    body: JSON.stringify({urls: [path]}),
+  });
+  const exists = verify.ok && (await verify.json())[path] === true;
+  if (!exists) {
+    const response = await fetch('/api/files/upload', {
+      method: 'POST',
+      headers: await getInternalRequestHeaders(),
+      body: JSON.stringify({
+        name: path.split('/').pop(),
+        data: bytesToBase64(bytes),
+      }),
+    });
+    if (!response.ok)
+      throw new VibeSourceBackendUnavailableError(
+        `Vibe source upload failed: ${response.status}`
+      );
+    const stored = (await response.json()) as {path?: string};
+    if (stored.path !== path && stored.path !== path.slice(1))
+      throw new Error('Unexpected Vibe source upload path');
   }
+  // Verify the actual stored bytes before callers remove their inline copy.
+  const stored = await fetch(path, {
+    headers: await getInternalRequestHeaders(),
+  });
+  if (
+    !stored.ok ||
+    sourceContentHash(new Uint8Array(await stored.arrayBuffer())) !== hash
+  )
+    throw new Error('Vibe source upload verification failed');
+  paths.set(hash, path);
   return hash;
 }
 
-/**
- * Returns the subset of `hashes` that currently exist on the backend disk.
- * Returns an empty array (not an error) when the backend is unavailable, so
- * callers treat every source as "needs re-upload" and keep working.
- */
+export async function storeVibeSources(images: string[]): Promise<string[]> {
+  return Promise.all(
+    images.map(async image => {
+      const bytes = base64ToBytes(image);
+      if (!bytes.length || bytes.length > MAX_SOURCE_BYTES)
+        throw new Error('Invalid Vibe source image size');
+      const hash = sourceContentHash(bytes);
+      let pending = uploads.get(hash);
+      if (!pending) {
+        pending = uploadSource(hash, bytes);
+        uploads.set(hash, pending);
+      }
+      try {
+        return await pending;
+      } finally {
+        if (uploads.get(hash) === pending) uploads.delete(hash);
+      }
+    })
+  );
+}
+
+export async function storeVibeSource(image: string): Promise<string> {
+  return (await storeVibeSources([image]))[0];
+}
+
 export async function checkVibeSources(hashes: string[]): Promise<Set<string>> {
-  if (hashes.length === 0) return new Set();
-  try {
-    const response = await fetch(VIBE_SOURCE_ROUTES.CHECK, {
-      method: 'POST',
-      headers: await getInternalRequestHeaders(),
-      body: JSON.stringify({hashes}),
-    });
-    if (!response.ok) {
-      return new Set();
-    }
-    const data = (await response.json()) as {present?: unknown};
-    if (!Array.isArray(data.present)) return new Set();
-    return new Set(
-      data.present.filter((hash): hash is string => typeof hash === 'string')
-    );
-  } catch (error) {
-    logger.debug('checkVibeSources failed, treating all as absent:', error);
-    return new Set();
-  }
+  const present = new Set<string>();
+  await Promise.all(
+    hashes.map(async hash => {
+      try {
+        await resolveVibeSourcePath(hash);
+        present.add(hash);
+      } catch {
+        /* preserve source metadata */
+      }
+    })
+  );
+  return present;
 }
 
-/**
- * Builds the URL a browser `<img>` can load to render a stored source image.
- */
-export function getVibeSourceUrl(hash: string): string {
-  return `${VIBE_SOURCE_ROUTES.FETCH_BASE}/${encodeURIComponent(hash)}`;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  const chunkSize = 0x8000;
-  let binary = '';
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(
-      ...bytes.subarray(offset, offset + chunkSize)
-    );
-  }
-  return btoa(binary);
-}
-
-/** Loads a stored source back into a data URL for standards-compatible export. */
-export async function fetchVibeSourceDataUrl(hash: string): Promise<string> {
-  const response = await fetch(getVibeSourceUrl(hash), {
-    headers: await getInternalRequestHeaders(),
-  });
-  if (!response.ok) {
-    throw new Error(`Vibe source fetch failed: ${response.status}`);
-  }
-  const mimeType = response.headers.get('Content-Type') || 'image/jpeg';
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length === 0) {
-    throw new Error('Vibe source fetch returned an empty image');
-  }
-  return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
-}
-
-/**
- * Deletes backend sources not present in `keepHashes`. Best-effort: never
- * throws, returns the number removed (0 when unavailable or on error).
- */
+/** No implicit file deletion: other references and old versions may still use it. */
 export async function pruneVibeSources(
   keepHashes: Iterable<string>
 ): Promise<number> {
-  const keep = [...new Set(keepHashes)].filter(
-    hash => typeof hash === 'string' && hash.length > 0
-  );
-  try {
-    const response = await fetch(VIBE_SOURCE_ROUTES.PRUNE, {
-      method: 'POST',
-      headers: await getInternalRequestHeaders(),
-      body: JSON.stringify({keep}),
-    });
-    if (!response.ok) return 0;
-    const data = (await response.json()) as {removed?: unknown};
-    return typeof data.removed === 'number' ? data.removed : 0;
-  } catch (error) {
-    logger.debug('pruneVibeSources failed:', error);
-    return 0;
-  }
+  void keepHashes;
+  return 0;
 }

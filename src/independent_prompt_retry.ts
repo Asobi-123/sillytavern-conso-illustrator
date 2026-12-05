@@ -136,7 +136,12 @@ export function syncIndependentPromptRetryButtons(
           error
         );
       } finally {
-        clearIndependentPromptRetryState(messageId);
+        // The callback handles API failures itself and may resolve without
+        // inserting any tags. Only successful insertion (checked by sync) or
+        // explicit cleanup should remove the retry action.
+        const remaining = promptRetryStates.get(messageId);
+        if (remaining) remaining.retrying = false;
+        syncIndependentPromptRetryButtons(context, settings, onRetry);
       }
     });
   }

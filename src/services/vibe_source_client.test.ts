@@ -1,172 +1,107 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {clearCsrfTokenCache} from '../utils/api';
+import {base64ToBytes, bytesToBase64} from './image_binary';
 import {
   checkVibeSources,
+  clearVibeSourcePathCache,
   fetchVibeSourceDataUrl,
   getVibeSourceUrl,
+  isVibeSourcePath,
   pruneVibeSources,
-  storeVibeSource,
+  resolveVibeSourcePath,
+  sourceContentHash,
   storeVibeSources,
-  VibeSourceBackendUnavailableError,
 } from './vibe_source_client';
-import {VIBE_SOURCE_ROUTES} from '../constants';
-import {clearCsrfTokenCache} from '../utils/api';
 
-vi.mock('../logger', () => ({
-  createLogger: () => ({
-    trace: vi.fn(),
-    info: vi.fn(),
-    debug: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
-}));
-
-function mockFetch(handler: (url: string, init?: RequestInit) => Response) {
-  const fetchMock = vi.fn(async (url: string, init?: RequestInit) =>
-    handler(url, init)
-  );
-  globalThis.fetch = fetchMock as unknown as typeof fetch;
-  return fetchMock;
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
+const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+const image = `data:image/png;base64,${bytesToBase64(png)}`;
+const hash = sourceContentHash(png);
+const path = `/user/files/auto-illustrator-vibe-${hash}.png`;
+const legacy = `/user/files/auto-illustrator-vibe-source/${hash}.png`;
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), {
     status,
     headers: {'Content-Type': 'application/json'},
   });
-}
+let files: Map<string, Uint8Array>;
+let fetchMock: ReturnType<typeof vi.fn>;
 
-describe('vibe_source_client', () => {
-  beforeEach(() => {
-    clearCsrfTokenCache();
-    // /csrf-token is fetched lazily by getInternalRequestHeaders.
-    mockFetch(url => {
-      if (url === '/csrf-token') {
-        return jsonResponse({token: 'test-csrf'});
+beforeEach(() => {
+  files = new Map();
+  clearCsrfTokenCache();
+  clearVibeSourcePathCache();
+  fetchMock = vi.fn(
+    async (url: string, init?: RequestInit): Promise<Response> => {
+      if (url === '/csrf-token') return json({token: 'csrf'});
+      const body = init?.body ? JSON.parse(init.body as string) : {};
+      if (url === '/api/files/verify')
+        return json(
+          Object.fromEntries(
+            body.urls.map((path: string) => [path, files.has(path)])
+          )
+        );
+      if (url === '/api/files/upload') {
+        const path = `/user/files/${body.name}`;
+        files.set(path, base64ToBytes(body.data));
+        return json({path});
       }
-      throw new Error(`unexpected url ${url}`);
-    });
+      const bytes = files.get(url);
+      return bytes
+        ? new Response(bytes, {headers: {'Content-Type': 'image/png'}})
+        : new Response('', {status: 404});
+    }
+  );
+  vi.stubGlobal('fetch', fetchMock);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  clearCsrfTokenCache();
+  clearVibeSourcePathCache();
+});
+
+describe('core Vibe source files', () => {
+  it('stores actual image bytes once, verifies them, and returns content hashes', async () => {
+    expect(await storeVibeSources([image, image])).toEqual([hash, hash]);
+    expect(files.get(path)).toEqual(png);
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url === '/api/files/upload')
+    ).toHaveLength(1);
+    expect(getVibeSourceUrl(hash)).toBe(path);
+    expect(await fetchVibeSourceDataUrl(hash)).toBe(image);
+    expect(
+      fetchMock.mock.calls.every(
+        ([url]) => !String(url).includes('/api/plugins/')
+      )
+    ).toBe(true);
   });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    clearCsrfTokenCache();
+  it('resolves hash-only old sources through core routes without the old plugin', async () => {
+    files.set(legacy, png);
+    expect(await resolveVibeSourcePath(hash)).toBe(legacy);
+    expect(await fetchVibeSourceDataUrl(hash)).toBe(image);
+    expect(await checkVibeSources([hash])).toEqual(new Set([hash]));
   });
-
-  it('uploads images and returns their content hashes in order', async () => {
-    mockFetch(url => {
-      if (url === '/csrf-token') return jsonResponse({token: 'test-csrf'});
-      if (url === VIBE_SOURCE_ROUTES.STORE) {
-        return jsonResponse({hashes: ['hash-a', 'hash-b']});
-      }
-      throw new Error(`unexpected url ${url}`);
-    });
-
-    const hashes = await storeVibeSources(['imgA', 'imgB']);
-    expect(hashes).toEqual(['hash-a', 'hash-b']);
+  it('does not accept remote or traversal paths and keeps missing-source failures recoverable', async () => {
+    expect(isVibeSourcePath('https://evil.test/image.png')).toBe(false);
+    expect(isVibeSourcePath('/user/files/../secrets.json')).toBe(false);
+    expect(getVibeSourceUrl('invalid')).toBe('');
+    await expect(fetchVibeSourceDataUrl(hash)).rejects.toThrow();
+    expect(await checkVibeSources([hash])).toEqual(new Set());
   });
-
-  it('returns an empty array without calling the backend for no images', async () => {
-    const fetchMock = mockFetch(() => jsonResponse({hashes: []}));
-    const hashes = await storeVibeSources([]);
-    expect(hashes).toEqual([]);
+  it('does not report success when uploaded bytes fail verification', async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url === '/csrf-token'
+        ? json({token: 'csrf'})
+        : url === '/api/files/verify'
+          ? json({})
+          : url === '/api/files/upload'
+            ? json({path})
+            : new Response('wrong bytes')
+    );
+    await expect(storeVibeSources([image])).rejects.toThrow('verification');
+  });
+  it('empty upload and cleanup never delete existing user files', async () => {
+    expect(await storeVibeSources([])).toEqual([]);
+    expect(await pruneVibeSources([])).toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('throws VibeSourceBackendUnavailableError on 404 (old/absent plugin)', async () => {
-    mockFetch(url => {
-      if (url === '/csrf-token') return jsonResponse({token: 'test-csrf'});
-      if (url === VIBE_SOURCE_ROUTES.STORE) {
-        return new Response('not found', {status: 404});
-      }
-      throw new Error(`unexpected url ${url}`);
-    });
-
-    await expect(storeVibeSources(['imgA'])).rejects.toBeInstanceOf(
-      VibeSourceBackendUnavailableError
-    );
-  });
-
-  it('storeVibeSource returns the single hash', async () => {
-    mockFetch(url => {
-      if (url === '/csrf-token') return jsonResponse({token: 'test-csrf'});
-      if (url === VIBE_SOURCE_ROUTES.STORE) {
-        return jsonResponse({hashes: ['only-hash']});
-      }
-      throw new Error(`unexpected url ${url}`);
-    });
-
-    await expect(storeVibeSource('imgA')).resolves.toBe('only-hash');
-  });
-
-  it('checkVibeSources returns the present subset', async () => {
-    mockFetch(url => {
-      if (url === '/csrf-token') return jsonResponse({token: 'test-csrf'});
-      if (url === VIBE_SOURCE_ROUTES.CHECK) {
-        return jsonResponse({present: ['h1', 'h3']});
-      }
-      throw new Error(`unexpected url ${url}`);
-    });
-
-    const present = await checkVibeSources(['h1', 'h2', 'h3']);
-    expect(present.has('h1')).toBe(true);
-    expect(present.has('h2')).toBe(false);
-    expect(present.has('h3')).toBe(true);
-  });
-
-  it('checkVibeSources degrades to empty set when backend errors', async () => {
-    mockFetch(url => {
-      if (url === '/csrf-token') return jsonResponse({token: 'test-csrf'});
-      if (url === VIBE_SOURCE_ROUTES.CHECK) {
-        return new Response('boom', {status: 500});
-      }
-      throw new Error(`unexpected url ${url}`);
-    });
-
-    const present = await checkVibeSources(['h1']);
-    expect(present.size).toBe(0);
-  });
-
-  it('pruneVibeSources returns removed count and never throws', async () => {
-    mockFetch(url => {
-      if (url === '/csrf-token') return jsonResponse({token: 'test-csrf'});
-      if (url === VIBE_SOURCE_ROUTES.PRUNE) {
-        return jsonResponse({removed: 3, remaining: 9});
-      }
-      throw new Error(`unexpected url ${url}`);
-    });
-
-    await expect(pruneVibeSources(['keep1', 'keep2'])).resolves.toBe(3);
-  });
-
-  it('pruneVibeSources returns 0 on network failure', async () => {
-    mockFetch(url => {
-      if (url === '/csrf-token') return jsonResponse({token: 'test-csrf'});
-      throw new Error('network down');
-    });
-
-    await expect(pruneVibeSources(['keep1'])).resolves.toBe(0);
-  });
-
-  it('getVibeSourceUrl builds an encoded backend URL', () => {
-    expect(getVibeSourceUrl('abc123')).toBe(
-      `${VIBE_SOURCE_ROUTES.FETCH_BASE}/abc123`
-    );
-  });
-
-  it('loads a stored source as a data URL for export', async () => {
-    mockFetch(url => {
-      if (url === '/csrf-token') return jsonResponse({token: 'test-csrf'});
-      if (url === `${VIBE_SOURCE_ROUTES.FETCH_BASE}/abc123`) {
-        return new Response(new Uint8Array([1, 2, 3]), {
-          headers: {'Content-Type': 'image/png'},
-        });
-      }
-      throw new Error(`unexpected url ${url}`);
-    });
-
-    await expect(fetchVibeSourceDataUrl('abc123')).resolves.toBe(
-      'data:image/png;base64,AQID'
-    );
   });
 });

@@ -1,4 +1,5 @@
 export declare const NOVELAI_SOURCE = "novel";
+export declare function isNovelAiTextModel(value: string): boolean;
 export declare const NOVELAI_MODELS: {
     readonly V5_CURATED: "nai-diffusion-5-curated";
     readonly V5_FULL: "nai-diffusion-5-full";

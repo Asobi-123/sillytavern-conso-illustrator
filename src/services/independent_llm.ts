@@ -108,29 +108,27 @@ export async function fetchAvailableModels(
     throw new Error(`${response.status}: ${errorText}`);
   }
 
-  const data = await response.json();
-  const models: string[] = [];
-
-  // OpenAI format: { data: [{ id: "model-name" }, ...] }
-  if (data?.data && Array.isArray(data.data)) {
-    for (const model of data.data) {
-      if (model.id) {
-        models.push(model.id);
-      }
-    }
-  } else if (Array.isArray(data)) {
-    // Some APIs return a flat array
-    for (const model of data) {
-      if (typeof model === 'string') {
-        models.push(model);
-      } else if (model.id) {
-        models.push(model.id);
-      }
-    }
-  }
-
-  models.sort();
+  const models = parseAvailableModels(await response.json());
   logger.debug(`Found ${models.length} models`);
+  return models;
+}
+
+/** Shared model-list shape parser; no credentials or provider errors are retained. */
+export function parseAvailableModels(data: unknown): string[] {
+  const models: string[] = [];
+  const entries = Array.isArray(data)
+    ? data
+    : data &&
+        typeof data === 'object' &&
+        'data' in data &&
+        Array.isArray(data.data)
+      ? data.data
+      : [];
+  for (const model of entries) {
+    if (typeof model === 'string') models.push(model);
+    else if (model && typeof model.id === 'string') models.push(model.id);
+  }
+  models.sort();
   return models;
 }
 

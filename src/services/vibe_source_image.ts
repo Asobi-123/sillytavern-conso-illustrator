@@ -1,4 +1,22 @@
 import {VIBE_TRANSFER} from '../constants';
+import type {VibeLibraryItem} from '../types';
+
+/** Only unencoded legacy entries may have their sole source in previewImage. */
+export function getVibeInlineSource(item: {
+  source?: VibeLibraryItem['source'];
+  previewImage?: string;
+  encodings?: object;
+}): string {
+  return (
+    item.source?.dataUrl ||
+    (!item.source?.hash &&
+    !item.source?.path &&
+    Object.keys(item.encodings ?? {}).length === 0
+      ? item.previewImage
+      : '') ||
+    ''
+  );
+}
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {

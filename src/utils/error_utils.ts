@@ -8,7 +8,7 @@ export type AutoIllustratorErrorCode =
   | 'main-response-empty'
   | 'prompt-insertion-failed'
   | 'image-command-unavailable'
-  | 'image-advanced-backend-unavailable'
+  | 'image-nai-connection-required'
   | 'image-vibe-model-unsupported'
   | 'image-empty-response'
   | 'image-request-failed'
@@ -94,6 +94,8 @@ function appendDetail(base: string, detail?: string): string {
 export function getUserFacingErrorReason(error: unknown): string {
   if (error instanceof AutoIllustratorError) {
     switch (error.code) {
+      case 'image-nai-connection-required':
+        return t('nai.keyRequired');
       case 'api-request-failed':
         return appendDetail(t('errorReason.apiRequestFailed'), error.detail);
       case 'llm-empty-response':
@@ -112,11 +114,6 @@ export function getUserFacingErrorReason(error: unknown): string {
       case 'image-command-unavailable':
         return appendDetail(
           t('errorReason.imageCommandUnavailable'),
-          error.detail
-        );
-      case 'image-advanced-backend-unavailable':
-        return appendDetail(
-          t('errorReason.imageAdvancedBackendUnavailable'),
           error.detail
         );
       case 'image-vibe-model-unsupported':
