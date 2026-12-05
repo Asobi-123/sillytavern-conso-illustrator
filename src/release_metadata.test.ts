@@ -7,16 +7,22 @@ function readProjectFile(relativePath: string): string {
 }
 
 describe('release metadata', () => {
-  it('keeps the runtime, package, and extension manifest versions aligned', () => {
+  it('keeps runtime, package, lockfile, and manifest versions aligned', () => {
     const packageJson = JSON.parse(readProjectFile('../package.json')) as {
       version: string;
     };
     const manifest = JSON.parse(readProjectFile('../manifest.json')) as {
       version: string;
     };
+    const lockfile = JSON.parse(readProjectFile('../package-lock.json')) as {
+      version: string;
+      packages: Record<string, {version: string}>;
+    };
 
     expect(packageJson.version).toBe(EXTENSION_VERSION);
     expect(manifest.version).toBe(EXTENSION_VERSION);
+    expect(lockfile.version).toBe(EXTENSION_VERSION);
+    expect(lockfile.packages[''].version).toBe(EXTENSION_VERSION);
   });
 
   it('ships the runtime version in the built bundle', () => {

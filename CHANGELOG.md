@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- **Tag catalog refresh** — Updated the bundled offline tag catalog, Chinese trigger bridge and coverage report to the December 2026 snapshot.
-
 ## [1.18.0] - 2026-12-05
 
 ### Added
@@ -20,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Tag catalog refresh** — Updated the bundled offline tag catalog, Chinese trigger bridge and coverage report to the December 2026 snapshot.
 - **No companion Server Plugin** — Vibe encoding, generation, inpainting and upscaling now run from the frontend. New reference sources and Vibe-only migration backups use SillyTavern's core user-file storage.
 - **Preserved update behavior** — Ordinary generation still defaults to `/sd`. Existing reference images, encodings and combinations remain available, including legacy hash-based source files. Installed old backend copies and user files are not automatically removed.
 - **Official advanced features by default** — With direct mode off, Vibe and inpainting use the official connection. Selecting or editing a relay does not activate it; enabling direct mode activates the selected connection.

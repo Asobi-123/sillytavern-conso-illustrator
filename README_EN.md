@@ -170,6 +170,8 @@ Ordinary generation still follows SillyTavern `/sd` by default. Enable direct ge
 
 Update the frontend extension and refresh the page. Existing Vibe images, encodings and groups are retained, using SillyTavern core file storage. Enter the direct connection Key once: SillyTavern does not expose its saved Key to the browser by default. No secret-exposure setting, config change or SillyTavern restart is required.
 
+Use SillyTavern's extension manager to update, then refresh the page; the code, bundled catalog and UI update together. The in-panel version notice follows GitHub Releases. All changes in this release remain under `1.18.0`; users who installed an earlier `1.18.0` should run the native extension update again even if the panel says it is the latest version. Git installations should use `main`; pinned tags, manually extracted installations and local Git conflicts require manual handling.
+
 An installed old companion can remain temporarily; the frontend no longer calls it. Do not delete the old Vibe source directory or disable Server Plugins needed by other extensions.
 
 V4/V4.5 support Vibe; V5 Vibe remains unavailable. V5 Full and Curated use their corresponding inpainting models.
