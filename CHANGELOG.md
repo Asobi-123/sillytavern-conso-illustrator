@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Tag catalog refresh** — Updated the bundled offline tag catalog, Chinese trigger bridge and coverage report to the December 2026 snapshot.
+
 ## [1.18.0] - 2026-12-05
 
 ### Added
